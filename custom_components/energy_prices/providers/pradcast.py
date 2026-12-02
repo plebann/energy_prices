@@ -6,6 +6,7 @@ import json
 import math
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any, ClassVar
 
 import aiohttp
@@ -60,7 +61,7 @@ class PradcastProvider(Provider):
         self._today = today or (lambda: datetime.now(LOCAL_TIMEZONE).date())
 
     async def validate_config(self) -> None:
-        await self._request({"product": "f1", "resolution": "15", "days": "1"})
+        _parse(await self._request({"product": "f1", "resolution": "15", "days": "1"}))
 
     async def fetch(
         self, source: PriceSource, first_day: date, last_day: date
@@ -102,7 +103,7 @@ class PradcastProvider(Provider):
             ) as response:
                 status = response.status
                 retry_after = response.headers.get("Retry-After")
-                body = await response.text()
+                body = await response.text() if status == 200 else ""
         except UnicodeDecodeError as err:
             raise ProviderResponseError("pradcast body is not valid text") from err
         except (aiohttp.ClientError, TimeoutError) as err:
@@ -123,10 +124,17 @@ class PradcastProvider(Provider):
 
 
 def _parse_retry_after(value: str | None) -> timedelta:
-    try:
-        seconds = int(value) if value is not None else -1
-    except ValueError:
-        seconds = -1
+    seconds = -1
+    if value is not None:
+        try:
+            seconds = int(value)
+        except ValueError:
+            try:
+                moment = parsedate_to_datetime(value)
+            except (TypeError, ValueError):
+                moment = None
+            if moment is not None and moment.tzinfo is not None:
+                seconds = int((moment - datetime.now(UTC)).total_seconds())
     if seconds < 0:
         return _DEFAULT_RETRY_AFTER
     return timedelta(seconds=min(seconds, _MAX_RETRY_AFTER_SECONDS))

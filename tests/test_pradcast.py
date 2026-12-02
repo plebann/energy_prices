@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 
 import aiohttp
@@ -367,3 +368,54 @@ async def test_key_that_cannot_be_a_header_is_an_auth_error(key: str) -> None:
         await harness.provider.validate_config()
 
     assert harness.session.requests == []
+
+
+@pytest.mark.parametrize("body", ["null", '{"resolution": 60, "series": []}'])
+async def test_validate_config_rejects_unusable_answers(body: str) -> None:
+    harness = PradcastHarness()
+    harness.response = FakeResponse(200, body)
+
+    with pytest.raises(ProviderResponseError):
+        await harness.provider.validate_config()
+
+
+class _Undecodable(FakeResponse):
+    async def text(self) -> str:
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+
+async def test_status_is_handled_before_decoding_the_body() -> None:
+    harness = PradcastHarness()
+    harness.response = _Undecodable(429, headers={"Retry-After": "30"})
+
+    with pytest.raises(ProviderRateLimitError) as raised:
+        await harness.provider.fetch(F1, TODAY, TOMORROW)
+
+    assert raised.value.retry_after == timedelta(seconds=30)
+
+    harness.response = _Undecodable(403)
+    with pytest.raises(ProviderAuthError):
+        await harness.provider.fetch(F1, TODAY, TOMORROW)
+
+
+async def test_retry_after_may_be_an_http_date() -> None:
+    harness = PradcastHarness()
+    in_an_hour = format_datetime(datetime.now(UTC) + timedelta(hours=1), usegmt=True)
+    harness.response = FakeResponse(429, "{}", {"Retry-After": in_an_hour})
+
+    with pytest.raises(ProviderRateLimitError) as raised:
+        await harness.provider.fetch(F1, TODAY, TOMORROW)
+
+    assert timedelta(minutes=58) < raised.value.retry_after <= timedelta(hours=1)
+
+
+async def test_retry_after_date_in_the_past_falls_back() -> None:
+    harness = PradcastHarness()
+    harness.response = FakeResponse(
+        429, "{}", {"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}
+    )
+
+    with pytest.raises(ProviderRateLimitError) as raised:
+        await harness.provider.fetch(F1, TODAY, TOMORROW)
+
+    assert raised.value.retry_after == timedelta(minutes=1)

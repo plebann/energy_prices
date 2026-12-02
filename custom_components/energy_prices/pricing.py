@@ -44,7 +44,7 @@ class PricingConfig:
     clip_negative_sell: bool = False
     tariff: Tariff = Tariff.G11
     lower_zone_distribution_rate: float | None = None
-    output_resolution: OutputResolution = OutputResolution.QUARTER_HOURLY
+    output_resolution: OutputResolution = OutputResolution.HOURLY
 
     def __post_init__(self) -> None:
         two_zones = has_two_zones(self.tariff)

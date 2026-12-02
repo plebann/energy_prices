@@ -55,7 +55,7 @@ def test_g11_has_one_zone() -> None:
         ((2026, 10, 1), 15, 0, HIGH),
     ],
 )
-@pytest.mark.parametrize("tariff", [Tariff.G12, Tariff.G12W, Tariff.G12E])
+@pytest.mark.parametrize("tariff", [Tariff.G12, Tariff.G12W])
 def test_weekday_zone_boundaries(
     tariff: Tariff,
     date_: tuple[int, int, int],
@@ -140,3 +140,46 @@ def test_zone_follows_polish_local_time_across_dst() -> None:
 def test_naive_start_is_rejected() -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
         tariff_zone(Tariff.G12, datetime(2026, 1, 14, 10))
+
+
+# G12e working days: pricier-zone hours per month (PGE flexible tariff table).
+_WINTER = [*range(6, 13), *range(15, 22)]
+G12E_HIGHER_HOURS = {
+    1: _WINTER,
+    2: _WINTER,
+    3: [*range(6, 11), *range(15, 22)],
+    4: [*range(6, 10), *range(17, 22)],
+    5: [*range(6, 9), *range(17, 22)],
+    6: [*range(6, 9), *range(17, 22)],
+    7: [*range(6, 9), *range(17, 22)],
+    8: [*range(6, 9), *range(17, 22)],
+    9: [*range(6, 10), *range(17, 22)],
+    10: [*range(6, 11), *range(15, 22)],
+    11: _WINTER,
+    12: _WINTER,
+}
+
+
+@pytest.mark.parametrize("month", range(1, 13))
+def test_g12e_working_day_zones_per_month(month: int) -> None:
+    day = next(
+        date(2026, month, d)
+        for d in range(1, 29)
+        if date(2026, month, d).weekday() < 5
+        and not is_public_holiday(date(2026, month, d))
+    )
+
+    higher = [
+        h
+        for h in range(24)
+        if zone(Tariff.G12E, day.year, day.month, day.day, h) is HIGH
+    ]
+
+    assert higher == G12E_HIGHER_HOURS[month]
+
+
+def test_g12e_month_boundaries_by_quarter() -> None:
+    assert zone(Tariff.G12E, 2026, 5, 6, 8, 45) is HIGH
+    assert zone(Tariff.G12E, 2026, 5, 6, 9, 0) is LOW
+    assert zone(Tariff.G12E, 2026, 4, 30, 9, 45) is HIGH
+    assert zone(Tariff.G12E, 2026, 5, 1, 9, 45) is LOW  # 1 May holiday

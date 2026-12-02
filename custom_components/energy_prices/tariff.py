@@ -1,7 +1,8 @@
 """PGE Tariffs: which Tariff Zone an Interval falls in (no Home Assistant).
 
 Zone hours follow PGE Dystrybucja's tariff extract valid from 2026-02-01, items
-2.2.6 (G12) and 2.2.8 (G12w, G12e); see docs/research/pge-tariff-zones.md.
+2.2.6 (G12) and 2.2.8 (G12w); G12e follows a monthly table. See
+docs/research/pge-tariff-zones.md.
 Every zone boundary is on a full hour, so one zone covers a whole Output Interval.
 """
 
@@ -30,6 +31,25 @@ class TariffZone(StrEnum):
     LOWER = "lower"
 
 
+# G12e working days: hours (from, to) of the pricier zone per month (user-supplied
+# PGE flexible tariff table, see docs/research/pge-tariff-zones.md).
+_WINTER = ((6, 13), (15, 22))
+_G12E_HIGHER: dict[int, tuple[tuple[int, int], ...]] = {
+    1: _WINTER,
+    2: _WINTER,
+    3: ((6, 11), (15, 22)),
+    4: ((6, 10), (17, 22)),
+    5: ((6, 9), (17, 22)),
+    6: ((6, 9), (17, 22)),
+    7: ((6, 9), (17, 22)),
+    8: ((6, 9), (17, 22)),
+    9: ((6, 10), (17, 22)),
+    10: ((6, 11), (15, 22)),
+    11: _WINTER,
+    12: _WINTER,
+}
+
+
 def has_two_zones(tariff: Tariff) -> bool:
     """Whether the Tariff has a cheaper Tariff Zone besides the pricier one."""
     return tariff is not Tariff.G11
@@ -47,6 +67,9 @@ def tariff_zone(tariff: Tariff, start: datetime) -> TariffZone:
     ):
         return TariffZone.LOWER
     hour = local.hour
+    if tariff is Tariff.G12E:
+        higher = any(a <= hour < b for a, b in _G12E_HIGHER[local.month])
+        return TariffZone.HIGHER if higher else TariffZone.LOWER
     summer = 4 <= local.month <= 9
     midday_cheap = 15 <= hour < 17 if summer else 13 <= hour < 15
     if hour < 6 or hour >= 22 or midday_cheap:

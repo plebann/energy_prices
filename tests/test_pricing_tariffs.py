@@ -13,10 +13,11 @@ from custom_components.energy_prices.pricing import (
     PricingConfig,
     price_series,
 )
-from custom_components.energy_prices.tariff import Tariff
+from custom_components.energy_prices.tariff import Tariff, TariffZone, tariff_zone
 
 WARSAW = ZoneInfo("Europe/Warsaw")
 HOURLY = OutputResolution.HOURLY
+QUARTER = OutputResolution.QUARTER_HOURLY
 PUBLISHED = IntervalKind.PUBLISHED
 FORECAST = IntervalKind.FORECAST
 
@@ -45,7 +46,10 @@ def day_series(day: date) -> list[Interval]:
 
 def test_two_zone_tariff_picks_rate_by_zone() -> None:
     config = PricingConfig(
-        distribution_rate=0.4, lower_zone_distribution_rate=0.1, tariff=Tariff.G12
+        distribution_rate=0.4,
+        lower_zone_distribution_rate=0.1,
+        tariff=Tariff.G12,
+        output_resolution=QUARTER,
     )
     start = datetime(2026, 1, 14, 5, 45, tzinfo=WARSAW).astimezone(UTC)
 
@@ -183,4 +187,40 @@ def test_two_zone_rates_per_hour_on_25_hour_day() -> None:
         local = priced.start.astimezone(WARSAW)
         cheap = local.hour < 6 or local.hour >= 22 or 13 <= local.hour < 15
         rate = 0.1 if cheap else 0.4
+        assert priced.price_pln_kwh == pytest.approx((0.4 + rate) * 1.23)
+
+
+def test_default_output_resolution_is_hourly() -> None:
+    assert PricingConfig(distribution_rate=0.3).output_resolution is HOURLY
+
+
+@pytest.mark.parametrize("resolution", [HOURLY, QUARTER])
+@pytest.mark.parametrize(
+    ("day", "tariff"),
+    [
+        (date(2026, 1, 14), Tariff.G12),
+        (date(2026, 6, 10), Tariff.G12),
+        (date(2026, 5, 6), Tariff.G12E),
+        (date(2026, 4, 8), Tariff.G12E),
+        (date(2026, 3, 11), Tariff.G12E),
+        (date(2026, 10, 7), Tariff.G12E),
+        (date(2026, 1, 17), Tariff.G12W),
+    ],
+)
+def test_rate_follows_zone_in_both_resolutions(
+    day: date, tariff: Tariff, resolution: OutputResolution
+) -> None:
+    config = PricingConfig(
+        distribution_rate=0.4,
+        lower_zone_distribution_rate=0.1,
+        tariff=tariff,
+        output_resolution=resolution,
+    )
+
+    result = price_series(day_series(day), config)
+
+    assert len(result.buy) == (24 if resolution is HOURLY else 96)
+    for priced in result.buy:
+        expected = tariff_zone(tariff, priced.start)
+        rate = 0.4 if expected is TariffZone.HIGHER else 0.1
         assert priced.price_pln_kwh == pytest.approx((0.4 + rate) * 1.23)

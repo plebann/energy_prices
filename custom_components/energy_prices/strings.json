@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Prices - G11 tariff",
+        "description": "Enter amounts as net PLN/kWh; the sensors show prices with VAT. The pradcast API key is optional.",
+        "data": {
+          "api_key": "pradcast API key (optional)",
+          "price_source": "Price source",
+          "distribution_rate": "Distribution rate",
+          "seller_margin": "Seller margin",
+          "excise": "Excise",
+          "price_cap": "Energy price cap (optional)",
+          "clip_negative_sell": "Clip negative sell prices to zero"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "The API key was rejected.",
+      "cannot_connect": "The API key could not be checked. Try again later."
+    },
+    "abort": {
+      "single_instance_allowed": "The integration is already configured.",
+      "already_in_progress": "The integration is already being configured."
+    }
+  },
+  "selector": {
+    "price_source": {
+      "options": {
+        "rce": "RCE",
+        "tge_fixing_1": "TGE Fixing 1"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "buy_price": { "name": "Buy price" },
+      "sell_price": { "name": "Sell price" }
+    }
+  }
+}

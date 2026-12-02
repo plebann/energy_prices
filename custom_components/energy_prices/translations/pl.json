@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Prices - taryfa G11",
+        "description": "Kwoty wpisz netto w PLN/kWh; sensory pokazują ceny z VAT. Klucz API pradcast jest opcjonalny.",
+        "data": {
+          "api_key": "Klucz API pradcast (opcjonalnie)",
+          "price_source": "Źródło ceny",
+          "distribution_rate": "Cena dystrybucji",
+          "seller_margin": "Marża sprzedawcy",
+          "excise": "Akcyza",
+          "price_cap": "Limit ceny energii (opcjonalnie)",
+          "clip_negative_sell": "Obcinaj ujemne ceny sprzedaży do zera"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Klucz API został odrzucony.",
+      "cannot_connect": "Nie udało się sprawdzić klucza API. Spróbuj ponownie później."
+    },
+    "abort": {
+      "single_instance_allowed": "Integracja jest już skonfigurowana.",
+      "already_in_progress": "Integracja jest już w trakcie konfiguracji."
+    }
+  },
+  "selector": {
+    "price_source": {
+      "options": {
+        "rce": "RCE",
+        "tge_fixing_1": "TGE Fixing 1"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "buy_price": { "name": "Cena zakupu" },
+      "sell_price": { "name": "Cena sprzedaży" }
+    }
+  }
+}

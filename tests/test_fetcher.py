@@ -479,3 +479,15 @@ async def test_a_new_day_is_fetched_even_while_another_day_is_retried_hourly() -
     new_day = TODAY + timedelta(days=4)
     asked = [when for when, _, last in rig.provider.calls if last == new_day]
     assert asked[:1] == [local(TOMORROW, 6)]
+
+
+async def test_a_rejected_key_is_retried_only_after_the_backoff_ceiling() -> None:
+    rig = rig_at(8)
+    await rig.fetcher.async_load()
+    rig.provider.error = ProviderAuthError("bad key")
+    with pytest.raises(ProviderAuthError):
+        await rig.fetcher.async_update()
+
+    await rig.run(timedelta(minutes=29))  # no further request, no further error
+
+    assert len(rig.provider.calls) == 1

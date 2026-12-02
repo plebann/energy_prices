@@ -7,7 +7,8 @@ from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .fetcher import PriceFetcher
 from .pricing import PricedSeries, PricingConfig, price_series
@@ -30,6 +31,8 @@ class PricesCoordinator(DataUpdateCoordinator[PricedSeries]):
         provider: Provider,
         fetcher: PriceFetcher,
         pricing: PricingConfig,
+        *,
+        key_typed: bool,
     ) -> None:
         super().__init__(
             hass,
@@ -41,13 +44,23 @@ class PricesCoordinator(DataUpdateCoordinator[PricedSeries]):
         self._provider = provider
         self._fetcher = fetcher
         self._pricing = pricing
+        self._key_typed = key_typed
 
     async def _async_update_data(self) -> PricedSeries:
         try:
             await self._fetcher.async_update()
-        except ProviderAuthError:
-            # Keep serving the stored series until it runs out.
-            _LOGGER.exception(
-                "Provider %s rejected the credentials", self._provider.name
+        except ProviderAuthError as error:
+            if self._key_typed:
+                # Home Assistant asks for a new key; the sensors keep the stored
+                # series until it runs out.
+                raise ConfigEntryAuthFailed(
+                    f"Provider {self._provider.name} rejected the API key"
+                ) from error
+            message = (
+                f"Provider {self._provider.name} rejected anonymous access; "
+                f"enter an API key in the integration options ({error})"
             )
+            _LOGGER.error(message)
+            if not self._fetcher.series:
+                raise UpdateFailed(message) from error
         return price_series(self._fetcher.series, self._pricing)

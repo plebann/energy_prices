@@ -31,6 +31,3 @@ class Interval:
                 raise ValueError("Interval bounds must be timezone-aware UTC")
         if self.end <= self.start:
             raise ValueError("Interval end must be after start")
-
-
-type PriceSeries = tuple[Interval, ...]

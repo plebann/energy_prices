@@ -98,7 +98,8 @@ class Provider(ABC):
     ) -> list[Interval]:
         """Return the Price Series of ``source`` for the local days given.
 
-        Both days are inclusive. The result is sorted by start, has no
+        Both days are inclusive. A Provider serves no history: days before
+        today are left out. The result is sorted by start, has no
         duplicates, and is empty when the Provider has no prices for the range.
         """
 

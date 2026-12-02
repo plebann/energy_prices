@@ -19,7 +19,13 @@ from custom_components.energy_prices.provider import (
 )
 from custom_components.energy_prices.providers.pradcast import USER_AGENT
 
-from .provider_harness import TODAY, FakeResponse, PradcastHarness, utc
+from .provider_harness import (
+    TODAY,
+    FakeResponse,
+    PradcastHarness,
+    make_intervals,
+    utc,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pradcast"
 TOMORROW = TODAY + timedelta(days=1)
@@ -27,9 +33,10 @@ LAST_DAY = TODAY + timedelta(days=3)
 F1 = PriceSource.TGE_FIXING_1
 
 
+# error_429.json is synthetic: the Retry-After header is set in the tests.
 def serve_fixture(
     harness: PradcastHarness, name: str, status: int = 200, **headers: str
-):
+) -> None:
     harness.response = FakeResponse(
         status, (FIXTURES / name).read_text(encoding="utf-8"), headers
     )
@@ -86,8 +93,8 @@ async def test_locked_series_is_no_data_not_an_error() -> None:
         (403, "error_403.json", ProviderAuthError),
         (401, "error_401.json", ProviderAuthError),
         (200, "corrupt.json", ProviderResponseError),
-        (422, "error_429.json", ProviderResponseError),
-        (503, "error_429.json", ProviderNetworkError),
+        (422, "error_detail.json", ProviderResponseError),
+        (503, "error_detail.json", ProviderNetworkError),
     ],
 )
 async def test_failures_map_to_the_narrow_exception_set(
@@ -283,3 +290,70 @@ async def test_client_errors_do_not_leak_as_raw_exceptions() -> None:
 
     with pytest.raises(ProviderNetworkError):
         await harness.provider.validate_config()
+
+
+async def test_huge_retry_after_is_clamped_not_an_overflow() -> None:
+    harness = PradcastHarness()
+    harness.response = FakeResponse(429, "{}", {"Retry-After": "9" * 30})
+
+    with pytest.raises(ProviderRateLimitError) as raised:
+        await harness.provider.fetch(F1, TODAY, TOMORROW)
+
+    assert raised.value.retry_after == timedelta(days=1)
+
+
+def _one_period(start: str, price: str) -> str:
+    return (
+        '{"resolution": 15, "series": [{"kind": "actual", "access": "granted",'
+        f' "periods": [{{"start": "{start}", "price": {price}}}]}}]}}'
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("[" * 100000, id="deep-nesting"),
+        pytest.param(_one_period("2026-12-02 00:00", "1" + "0" * 400), id="huge-int"),
+        pytest.param(_one_period("0001-01-01 00:00", "1"), id="year-one"),
+        pytest.param(_one_period("2026-12-02 00:00", "NaN"), id="nan"),
+        pytest.param(_one_period("2026-12-02 00:00", "Infinity"), id="infinity"),
+    ],
+)
+async def test_hostile_bodies_are_response_errors(body: str) -> None:
+    harness = PradcastHarness()
+    harness.response = FakeResponse(200, body)
+
+    with pytest.raises(ProviderResponseError):
+        await harness.provider.fetch(F1, TODAY, TOMORROW)
+
+
+async def test_undecodable_body_is_a_response_error() -> None:
+    class Undecodable(FakeResponse):
+        async def text(self) -> str:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    harness = PradcastHarness()
+    harness.response = Undecodable(200)
+
+    with pytest.raises(ProviderResponseError):
+        await harness.provider.fetch(F1, TODAY, TOMORROW)
+
+
+async def test_days_before_today_are_not_asked_for_and_left_out() -> None:
+    harness = PradcastHarness()
+    harness.serve(
+        make_intervals(utc(2026, 12, 1, 23), 4, IntervalKind.PUBLISHED)
+        + make_intervals(utc(2026, 12, 2, 23), 4, IntervalKind.FORECAST)
+    )
+    yesterday = TODAY - timedelta(days=1)
+
+    assert await harness.provider.fetch(F1, yesterday, yesterday) == []
+    assert harness.session.requests == []
+
+    result = await harness.provider.fetch(F1, yesterday, TOMORROW)
+
+    assert len(result) == 8
+    assert [r["params"].get("date") for r in harness.session.requests] == [
+        TODAY.isoformat(),
+        None,
+    ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, ClassVar
@@ -33,6 +34,7 @@ _SCHEDULES = {
     PriceSource.RCE: PublicationSchedule(time(13, 30), time(15, 0)),
 }
 _DEFAULT_RETRY_AFTER = timedelta(minutes=1)
+_MAX_RETRY_AFTER_SECONDS = 86400
 _REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 _KINDS = {"actual": IntervalKind.PUBLISHED, "forecast": IntervalKind.FORECAST}
 
@@ -74,9 +76,7 @@ class PradcastProvider(Provider):
         merged: dict[datetime, Interval] = {}
         for query in queries:
             for interval in _parse(await self._request(query)):
-                known = merged.get(interval.start)
-                if known is None or interval.kind is IntervalKind.PUBLISHED:
-                    merged[interval.start] = interval
+                _add(merged, interval)
         return [
             merged[start]
             for start in sorted(merged)
@@ -101,6 +101,8 @@ class PradcastProvider(Provider):
                 status = response.status
                 retry_after = response.headers.get("Retry-After")
                 body = await response.text()
+        except UnicodeDecodeError as err:
+            raise ProviderResponseError("pradcast body is not valid text") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise ProviderNetworkError(f"pradcast request failed: {err}") from err
         if status == 429:
@@ -114,7 +116,7 @@ class PradcastProvider(Provider):
             raise ProviderResponseError(f"pradcast returned unexpected HTTP {status}")
         try:
             return json.loads(body)
-        except ValueError as err:
+        except (ValueError, RecursionError) as err:
             raise ProviderResponseError("pradcast returned invalid JSON") from err
 
 
@@ -123,7 +125,9 @@ def _parse_retry_after(value: str | None) -> timedelta:
         seconds = int(value) if value is not None else -1
     except ValueError:
         seconds = -1
-    return timedelta(seconds=seconds) if seconds >= 0 else _DEFAULT_RETRY_AFTER
+    if seconds < 0:
+        return _DEFAULT_RETRY_AFTER
+    return timedelta(seconds=min(seconds, _MAX_RETRY_AFTER_SECONDS))
 
 
 def _parse(payload: Any) -> list[Interval]:
@@ -142,24 +146,33 @@ def _parse(payload: Any) -> list[Interval]:
             previous: datetime | None = None
             for period in series.get("periods") or ():
                 price = period["price"]
-                if isinstance(price, bool) or not isinstance(price, int | float):
+                if (
+                    isinstance(price, bool)
+                    or not isinstance(price, int | float)
+                    or not math.isfinite(price)
+                ):
                     raise ProviderResponseError("pradcast price is not a number")
                 start = _local_to_utc(period["start"], previous)
                 previous = start
-                known = found.get(start)
-                if known is None or (
-                    kind is IntervalKind.PUBLISHED and known.kind is not kind
-                ):
-                    found[start] = Interval(
-                        start, start + INTERVAL_LENGTH, float(price), kind
-                    )
+                _add(
+                    found, Interval(start, start + INTERVAL_LENGTH, float(price), kind)
+                )
     except ProviderResponseError:
         raise
-    except (KeyError, TypeError, ValueError, AttributeError) as err:
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
         raise ProviderResponseError(
             f"pradcast response has a bad shape: {err}"
         ) from err
     return [found[start] for start in sorted(found)]
+
+
+def _add(found: dict[datetime, Interval], interval: Interval) -> None:
+    """Keep one Interval per start; a Published Price replaces a Forecast Price."""
+    known = found.get(interval.start)
+    if known is None or (
+        interval.kind is IntervalKind.PUBLISHED and known.kind is not interval.kind
+    ):
+        found[interval.start] = interval
 
 
 def _local_to_utc(text: str, previous: datetime | None) -> datetime:

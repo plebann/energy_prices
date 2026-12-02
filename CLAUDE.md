@@ -33,3 +33,9 @@ Testy HA działają tylko na Linuksie/WSL (brak `fcntl` na Windows); środowisko
 - Format (sprawdzenie): `ruff format --check .`; naprawa: `ruff format .`
 
 Pełna bramka (to samo robi CI): lint, format check, testy, plus `hacs/action` i `hassfest` w GitHub Actions.
+
+## SonarCloud
+
+Analiza automatyczna (bez skanu w CI). Wyniki dla PR: `https://sonarcloud.io/api/issues/search?componentKeys=energy_prices&pullRequest=<n>&resolved=false`.
+
+Wyciszanie fałszywych alarmów (np. wymuszona przez HA sygnatura `async_setup_entry`): `# NOSONAR(S1234)` lub `# NOSONAR(S1234, S5678)`, klucze reguł bez prefiksu `python:`, bez tekstu po nawiasie i bez przecinka na końcu (inaczej reguła S7632). Uzasadnienie w osobnym komentarzu linię wyżej. Źródło: https://community.sonarsource.com/t/python-issue-suppression-improvements-nosonar-and-new-rules/145017

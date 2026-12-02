@@ -30,6 +30,7 @@ from custom_components.energy_prices.price_series import (
     IntervalKind,
 )
 from custom_components.energy_prices.provider import (
+    PriceSource,
     ProviderAuthError,
     ProviderError,
     ProviderNetworkError,
@@ -53,6 +54,8 @@ class HAFakeProvider(FakeProvider):
     seed: ClassVar[list[Interval]] = []
     seed_error: ClassVar[ProviderError | None] = None
     instances: ClassVar[list[HAFakeProvider]] = []
+    fetch_calls: ClassVar[list[tuple[date, date]]] = []
+    validations: ClassVar[list[str]] = []
 
     def __init__(
         self, config: Mapping[str, str], session: aiohttp.ClientSession | None
@@ -61,6 +64,16 @@ class HAFakeProvider(FakeProvider):
         self.intervals = list(type(self).seed)
         self.error = type(self).seed_error
         type(self).instances.append(self)
+
+    async def fetch(
+        self, source: PriceSource, first_day: date, last_day: date
+    ) -> list[Interval]:
+        type(self).fetch_calls.append((first_day, last_day))
+        return await super().fetch(source, first_day, last_day)
+
+    async def validate_config(self) -> None:
+        type(self).validations.append(self._config.get("api_key", ""))
+        await super().validate_config()
 
 
 def _count_fetches(
@@ -97,6 +110,8 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[HAFakeProvid
     HAFakeProvider.seed = _day(TODAY, 100.0, IntervalKind.PUBLISHED)
     HAFakeProvider.seed_error = None
     HAFakeProvider.instances = []
+    HAFakeProvider.fetch_calls = []
+    HAFakeProvider.validations = []
     register_provider(HAFakeProvider)
     monkeypatch.setattr(config_flow, "DEFAULT_PROVIDER_ID", "ha_fake")
     yield HAFakeProvider
@@ -445,3 +460,276 @@ async def test_flow_parallel_second_flow_is_refused(hass: HomeAssistant) -> None
     )
     assert created["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
+
+
+# --- planning horizon ----------------------------------------------------
+
+D2 = TODAY + timedelta(days=2)
+D3 = TODAY + timedelta(days=3)
+
+
+def _seed_days(*offsets: int) -> list[Interval]:
+    """Today published, each other offset a forecast day."""
+    series = _day(TODAY, 100.0, IntervalKind.PUBLISHED)
+    for offset in offsets:
+        series += _day(TODAY + timedelta(days=offset), 200.0, IntervalKind.FORECAST)
+    return series
+
+
+def _days_of(items: list[dict[str, Any]]) -> list[str]:
+    return sorted({item["start"][:10] for item in items})
+
+
+async def test_flow_horizon_defaults_to_one_and_is_stored_as_integer(
+    hass: HomeAssistant,
+) -> None:
+    form = await _flow(hass)
+    defaults = {
+        str(key): key.default()
+        for key in form["data_schema"].schema
+        if key.default is not vol.UNDEFINED
+    }
+    assert defaults["horizon"] == "1"
+
+    result = await hass.config_entries.flow.async_configure(
+        form["flow_id"], {**FLOW_INPUT, "horizon": "3"}
+    )
+
+    assert result["data"]["horizon"] == 3
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("horizon", ["0", "4", "1.5", "tomorrow"])
+async def test_flow_rejects_horizon_outside_one_to_three(
+    hass: HomeAssistant, horizon: str
+) -> None:
+    with pytest.raises(InvalidData):
+        await _flow(hass, {**FLOW_INPUT, "horizon": horizon})
+
+
+async def test_horizon_one_has_no_later_attribute(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = _seed_days(1, 2, 3)
+    entry = await _setup(hass)
+
+    attributes = _state(hass, entry, "buy").attributes
+    assert "later" not in attributes
+    assert len(attributes["tomorrow"]) == 96
+    assert HAFakeProvider.fetch_calls == [(TODAY, TOMORROW)]
+
+
+@pytest.mark.parametrize(
+    ("horizon", "days"),
+    [(2, ["2026-12-04"]), (3, ["2026-12-04", "2026-12-05"])],
+)
+async def test_later_lists_the_days_after_tomorrow(
+    hass: HomeAssistant, fake_provider, horizon: int, days: list[str]
+) -> None:
+    fake_provider.seed = _seed_days(1, 2, 3)
+    entry = await _setup(hass, _entry(horizon=horizon))
+
+    for kind in ("buy", "sell"):
+        later = _state(hass, entry, kind).attributes["later"]
+        assert _days_of(later) == days
+        assert len(later) == 96 * len(days)
+        assert all(item["forecast"] for item in later)
+        assert later == sorted(later, key=lambda item: item["start"])
+    assert HAFakeProvider.fetch_calls == [(TODAY, TODAY + timedelta(days=horizon))]
+
+
+@pytest.mark.parametrize(
+    ("offsets", "days"),
+    [
+        ((1, 2), ["2026-12-04"]),  # day 3 has no data
+        ((1,), []),  # locked or missing: no later days at all
+        ((), []),  # not even tomorrow
+    ],
+)
+async def test_later_skips_days_without_data_without_error(
+    hass: HomeAssistant, fake_provider, offsets: tuple[int, ...], days: list[str]
+) -> None:
+    fake_provider.seed = _seed_days(*offsets)
+    entry = await _setup(hass, _entry(horizon=3))
+
+    assert entry.state is ConfigEntryState.LOADED
+    later = _state(hass, entry, "buy").attributes["later"]
+    assert _days_of(later) == days
+    assert _state(hass, entry, "buy").state != "unavailable"
+
+
+async def test_later_skips_a_missing_middle_day(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = _seed_days(1, 3)  # D+2 missing
+
+    entry = await _setup(hass, _entry(horizon=3))
+
+    assert _days_of(_state(hass, entry, "buy").attributes["later"]) == ["2026-12-05"]
+
+
+def test_later_is_kept_out_of_the_recorder() -> None:
+    from custom_components.energy_prices.sensor import PriceSensor
+
+    assert "later" in PriceSensor._unrecorded_attributes
+
+
+# --- options flow --------------------------------------------------------
+
+
+async def _options(hass: HomeAssistant, entry: MockConfigEntry, user_input=None):
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    if user_input is None:
+        return result
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input
+    )
+
+
+async def test_options_form_shows_the_current_settings(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, _entry(horizon=2, price_cap=0.6))
+
+    form = await _options(hass, entry)
+
+    suggested = {
+        str(key): key.description["suggested_value"]
+        for key in form["data_schema"].schema
+        if key.description and "suggested_value" in key.description
+    }
+    assert suggested["distribution_rate"] == 0.3
+    assert suggested["price_cap"] == 0.6
+    assert suggested["price_source"] == "tge_fixing_1"
+    assert suggested["horizon"] == "2"
+    hass.config_entries.options.async_abort(form["flow_id"])
+
+
+async def test_options_change_settings_and_reload(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    before = float(_state(hass, entry, "buy").state)
+
+    result = await _options(
+        hass, entry, {**FLOW_INPUT, "distribution_rate": 0.5, "horizon": "2"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options["distribution_rate"] == 0.5
+    assert entry.options["horizon"] == 2
+    assert entry.data["distribution_rate"] == 0.3  # the original data stays
+    after = _state(hass, entry, "buy")
+    assert float(after.state) == round(before + 0.2 * 1.23, 5)
+    assert "later" in after.attributes
+
+
+async def test_options_can_remove_the_price_cap(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, _entry(price_cap=0.01))
+    capped = float(_state(hass, entry, "buy").state)
+
+    await _options(hass, entry, FLOW_INPUT)
+    await hass.async_block_till_done()
+
+    assert "price_cap" not in entry.options
+    assert float(_state(hass, entry, "buy").state) > capped
+
+
+async def test_options_horizon_change_fetches_only_the_missing_days(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = _seed_days(1, 2, 3)
+    entry = await _setup(hass)
+    HAFakeProvider.fetch_calls.clear()
+
+    await _options(hass, entry, {**FLOW_INPUT, "horizon": "3"})
+    await hass.async_block_till_done()
+
+    assert HAFakeProvider.fetch_calls == [(D2, D3)]
+    later = _state(hass, entry, "buy").attributes["later"]
+    assert _days_of(later) == ["2026-12-04", "2026-12-05"]
+
+
+async def test_options_narrower_horizon_hides_stored_later_days(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = _seed_days(1, 2, 3)
+    entry = await _setup(hass, _entry(horizon=3))
+    HAFakeProvider.fetch_calls.clear()
+
+    await _options(hass, entry, {**FLOW_INPUT, "horizon": "2"})
+    await hass.async_block_till_done()
+
+    assert HAFakeProvider.fetch_calls == []
+    later = _state(hass, entry, "buy").attributes["later"]
+    assert _days_of(later) == ["2026-12-04"]
+
+
+async def test_options_reject_horizon_outside_one_to_three(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass)
+
+    with pytest.raises(InvalidData):
+        await _options(hass, entry, {**FLOW_INPUT, "horizon": "4"})
+
+
+async def test_options_check_a_changed_api_key(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    entry = await _setup(hass)
+    fake_provider.validations = []
+
+    await _options(hass, entry, {**FLOW_INPUT, "api_key": "new-key"})
+    await hass.async_block_till_done()
+
+    assert fake_provider.validations == ["new-key"]
+    assert entry.options["api_key"] == "new-key"
+    assert fake_provider.instances[-1]._config == {"api_key": "new-key"}
+
+
+@pytest.mark.parametrize(
+    ("error", "key"),
+    [
+        (ProviderAuthError("bad"), "invalid_auth"),
+        (ProviderNetworkError("down"), "cannot_connect"),
+    ],
+)
+async def test_options_report_key_check_failure_and_keep_the_entry(
+    hass: HomeAssistant, fake_provider, error: ProviderError, key: str
+) -> None:
+    entry = await _setup(hass)
+    fake_provider.seed_error = error  # the checking Provider inherits the failure
+
+    result = await _options(hass, entry, {**FLOW_INPUT, "api_key": "bad-key"})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": key}
+    assert entry.options == {}
+    hass.config_entries.options.async_abort(result["flow_id"])
+
+
+async def test_options_do_not_recheck_an_unchanged_api_key(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    entry = await _setup(hass, _entry(api_key="secret"))
+    fake_provider.validations = []
+
+    await _options(hass, entry, {**FLOW_INPUT, "api_key": "secret", "excise": 0.01})
+    await hass.async_block_till_done()
+
+    assert fake_provider.validations == []
+    assert entry.options["api_key"] == "secret"
+
+
+async def test_options_can_clear_the_api_key(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    entry = await _setup(hass, _entry(api_key="secret"))
+    fake_provider.validations = []
+
+    await _options(hass, entry, FLOW_INPUT)
+    await hass.async_block_till_done()
+
+    assert fake_provider.validations == []
+    assert "api_key" not in entry.options
+    assert fake_provider.instances[-1]._config == {}

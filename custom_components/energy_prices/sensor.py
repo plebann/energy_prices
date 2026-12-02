@@ -16,11 +16,12 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import EnergyPricesConfigEntry
-from .const import DOMAIN
+from .const import CONF_HORIZON, DEFAULT_HORIZON, DOMAIN
 from .coordinator import PricesCoordinator
 from .price_series import IntervalKind
 from .pricing import PricedInterval, PricedSeries
 from .provider import LOCAL_TIMEZONE
+from .settings import entry_settings
 
 
 class PriceKind(StrEnum):
@@ -42,10 +43,11 @@ async def async_setup_entry(  # NOSONAR(S7503)
 ) -> None:
     """Add the Buy Price and Sell Price sensors."""
     coordinator = entry.runtime_data
+    horizon = entry_settings(entry).get(CONF_HORIZON, DEFAULT_HORIZON)
     async_add_entities(
         [
-            PriceSensor(coordinator, entry, PriceKind.BUY, lambda s: s.buy),
-            PriceSensor(coordinator, entry, PriceKind.SELL, lambda s: s.sell),
+            PriceSensor(coordinator, entry, PriceKind.BUY, lambda s: s.buy, horizon),
+            PriceSensor(coordinator, entry, PriceKind.SELL, lambda s: s.sell, horizon),
         ]
     )
 
@@ -67,7 +69,7 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
     """The price of the current Interval, with the series of today and tomorrow."""
 
     # Two long lists per state would exceed the recorder's attribute size limit.
-    _unrecorded_attributes = frozenset({"today", "tomorrow"})
+    _unrecorded_attributes = frozenset({"today", "tomorrow", "later"})
 
     _attr_has_entity_name = True
     _attr_native_unit_of_measurement = "PLN/kWh"
@@ -79,9 +81,11 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
         entry: EnergyPricesConfigEntry,
         kind: PriceKind,
         select: Callable[[PricedSeries], Sequence[PricedInterval]],
+        horizon: int,
     ) -> None:
         super().__init__(coordinator)
         self._select = select
+        self._horizon = horizon
         self._attr_translation_key = f"{kind}_price"
         self._attr_unique_id = f"{entry.entry_id}_{kind}"
         self._attr_device_info = DeviceInfo(
@@ -127,16 +131,23 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         today = dt_util.utcnow().astimezone(LOCAL_TIMEZONE).date()
         tomorrow = today + timedelta(days=1)
+        last_day = today + timedelta(days=self._horizon)
         by_day: dict[date, list[dict[str, Any]]] = {today: [], tomorrow: []}
+        later: list[dict[str, Any]] = []
         for interval in self._intervals():
             day = interval.start.astimezone(LOCAL_TIMEZONE).date()
             if day in by_day:
                 by_day[day].append(_item(interval))
+            elif tomorrow < day <= last_day:
+                later.append(_item(interval))
         current = self._current()
-        return {
+        attributes: dict[str, Any] = {
             "today": by_day[today],
             "tomorrow": by_day[tomorrow],
             "is_forecast": None
             if current is None
             else current.kind is IntervalKind.FORECAST,
         }
+        if self._horizon > 1:
+            attributes["later"] = later
+        return attributes

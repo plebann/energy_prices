@@ -95,6 +95,9 @@ class PriceFetcher:
         data = await self._storage.async_load()
         if not data:
             return
+        if data.get("source") != self._source.value:
+            _LOGGER.info("Stored prices are of another Price Source; starting empty")
+            return
         try:
             self._restore(data)
         except (KeyError, ValueError, TypeError, AttributeError):
@@ -250,6 +253,7 @@ class PriceFetcher:
     async def _save(self) -> None:
         await self._storage.async_save(
             {
+                "source": self._source.value,
                 "intervals": [
                     [
                         i.start.isoformat(),

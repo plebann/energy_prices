@@ -11,7 +11,15 @@
           "seller_margin": "Marża sprzedawcy",
           "excise": "Akcyza",
           "price_cap": "Limit ceny energii (opcjonalnie)",
-          "clip_negative_sell": "Obcinaj ujemne ceny sprzedaży do zera"
+          "clip_negative_sell": "Obcinaj ujemne ceny sprzedaży do zera",
+          "horizon": "Horyzont planowania"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Energy Prices - nowy klucz API",
+        "description": "pradcast odrzucił klucz API. Wpisz poprawny klucz albo wyczyść klucz w opcjach integracji, by korzystać z dostępu anonimowego.",
+        "data": {
+          "api_key": "Klucz API pradcast"
         }
       }
     },
@@ -21,7 +29,30 @@
     },
     "abort": {
       "single_instance_allowed": "Integracja jest już skonfigurowana.",
-      "already_in_progress": "Integracja jest już w trakcie konfiguracji."
+      "already_in_progress": "Integracja jest już w trakcie konfiguracji.",
+      "reauth_successful": "Klucz API został zaktualizowany."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Energy Prices - opcje",
+        "description": "Kwoty wpisz netto w PLN/kWh; sensory pokazują ceny z VAT. Bez klucza API integracja korzysta z dostępu anonimowego, który pradcast może ograniczyć lub wyłączyć: gdy ceny przestaną napływać, wpisz klucz.",
+        "data": {
+          "api_key": "Klucz API pradcast (opcjonalnie)",
+          "price_source": "Źródło ceny",
+          "distribution_rate": "Cena dystrybucji",
+          "seller_margin": "Marża sprzedawcy",
+          "excise": "Akcyza",
+          "price_cap": "Limit ceny energii (opcjonalnie)",
+          "clip_negative_sell": "Obcinaj ujemne ceny sprzedaży do zera",
+          "horizon": "Horyzont planowania"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Klucz API został odrzucony.",
+      "cannot_connect": "Nie udało się sprawdzić klucza API. Spróbuj ponownie później."
     }
   },
   "selector": {
@@ -29,6 +60,13 @@
       "options": {
         "rce": "RCE",
         "tge_fixing_1": "TGE Fixing 1"
+      }
+    },
+    "horizon": {
+      "options": {
+        "1": "D+1 (jutro)",
+        "2": "D+2",
+        "3": "D+3"
       }
     }
   },

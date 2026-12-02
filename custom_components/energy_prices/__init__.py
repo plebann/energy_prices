@@ -16,12 +16,12 @@ from .const import (
     CONF_CLIP_NEGATIVE_SELL,
     CONF_DISTRIBUTION_RATE,
     CONF_EXCISE,
+    CONF_HORIZON,
     CONF_PRICE_CAP,
     CONF_PRICE_SOURCE,
     CONF_PROVIDER,
     CONF_SELLER_MARGIN,
     DEFAULT_HORIZON,
-    DEFAULT_PROVIDER_ID,
     DOMAIN,
 )
 from .coordinator import PricesCoordinator
@@ -29,6 +29,7 @@ from .fetcher import PriceFetcher
 from .pricing import OutputResolution, PricingConfig
 from .provider import PriceSource
 from .registry import create_provider
+from .settings import entry_settings
 from .tariff import Tariff
 
 PLATFORMS = [Platform.SENSOR]
@@ -44,17 +45,17 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: EnergyPricesConfigEntry
 ) -> bool:
     """Build the Provider, the fetch plan and the coordinator, then the sensors."""
-    data = entry.data
+    data = entry_settings(entry)
     provider_config = {CONF_API_KEY: data[CONF_API_KEY]} if CONF_API_KEY in data else {}
     provider = create_provider(
-        data.get(CONF_PROVIDER, DEFAULT_PROVIDER_ID),
+        data[CONF_PROVIDER],
         provider_config,
         async_get_clientsession(hass),
     )
     fetcher = PriceFetcher(
         provider,
         PriceSource(data[CONF_PRICE_SOURCE]),
-        DEFAULT_HORIZON,
+        data.get(CONF_HORIZON, DEFAULT_HORIZON),
         _store(hass, entry),
         dt_util.utcnow,
     )

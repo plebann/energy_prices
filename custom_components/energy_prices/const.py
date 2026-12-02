@@ -16,3 +16,7 @@ CONF_SELLER_MARGIN = "seller_margin"
 CONF_EXCISE = "excise"
 CONF_PRICE_CAP = "price_cap"
 CONF_CLIP_NEGATIVE_SELL = "clip_negative_sell"
+CONF_HORIZON = "horizon"
+
+MIN_HORIZON = 1
+MAX_HORIZON = 3

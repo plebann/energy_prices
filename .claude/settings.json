@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": ["Bash(bash scripts/test.sh:*)"]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash scripts/claude-stop-hook.sh",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -512,18 +512,39 @@ async def test_stored_series_of_another_price_source_is_not_reused() -> None:
     assert len(rig.provider.calls) == 1
 
 
-async def test_a_store_from_before_price_source_tagging_is_kept() -> None:
+async def test_a_store_without_a_price_source_tag_is_not_reused() -> None:
+    # Its Price Source cannot be established, so switching source before the
+    # next fetch must not treat the old prices as the new source's.
     rig = rig_at(12)
     rig.provider.serve_day(TODAY)
     rig.provider.serve_day(TOMORROW)
     await rig.fetcher.async_load()
     await rig.fetcher.async_update()
     assert rig.storage.data is not None
-    del rig.storage.data["source"]  # written by a version without the tag
+    del rig.storage.data["source"]
     rig.provider.calls.clear()
 
     await rig.restart()
+    assert rig.fetcher.series == []
     await rig.fetcher.async_update()
 
-    assert len(rig.fetcher.series) == 192
-    assert rig.provider.calls == []
+    assert len(rig.provider.calls) == 1
+
+
+async def test_changing_the_price_source_keeps_the_request_pause() -> None:
+    rig = rig_at(12)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    await rig.fetcher.async_load()
+    rig.provider.error = ProviderRateLimitError(timedelta(minutes=30))
+    await rig.fetcher.async_update()  # stores a pause of 30 minutes
+    rig.provider.error = None
+    rig.provider.calls.clear()
+
+    rig.fetcher = PriceFetcher(rig.provider, PriceSource.RCE, 1, rig.storage, rig.clock)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+    assert rig.provider.calls == []  # still paused
+
+    await rig.run(timedelta(minutes=31))
+    assert len(rig.provider.calls) == 1

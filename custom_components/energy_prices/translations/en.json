@@ -20,7 +20,8 @@
       "cannot_connect": "The API key could not be checked. Try again later."
     },
     "abort": {
-      "single_instance_allowed": "The integration is already configured."
+      "single_instance_allowed": "The integration is already configured.",
+      "already_in_progress": "The integration is already being configured."
     }
   },
   "selector": {

@@ -426,3 +426,19 @@ def test_strings_and_english_translation_are_identical() -> None:
     assert (base / "strings.json").read_text(encoding="utf-8") == (
         base / "translations" / "en.json"
     ).read_text(encoding="utf-8")
+
+
+async def test_flow_parallel_second_flow_is_refused(hass: HomeAssistant) -> None:
+    first = await _flow(hass)
+
+    second = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+
+    assert second["type"] is FlowResultType.ABORT
+    assert second["reason"] == "already_in_progress"
+    created = await hass.config_entries.flow.async_configure(
+        first["flow_id"], FLOW_INPUT
+    )
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()

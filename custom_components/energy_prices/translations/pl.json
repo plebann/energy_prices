@@ -20,7 +20,8 @@
       "cannot_connect": "Nie udało się sprawdzić klucza API. Spróbuj ponownie później."
     },
     "abort": {
-      "single_instance_allowed": "Integracja jest już skonfigurowana."
+      "single_instance_allowed": "Integracja jest już skonfigurowana.",
+      "already_in_progress": "Integracja jest już w trakcie konfiguracji."
     }
   },
   "selector": {

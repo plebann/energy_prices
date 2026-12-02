@@ -70,14 +70,25 @@ Pole wyboru providera pojawi się dopiero, gdy integracja będzie obsługiwać w
 
 ## Rozwój
 
-Wymagany Python zgodny z aktualną wersją Home Assistant.
+Wymagany Python 3.13 (zgodny z aktualną wersją Home Assistant). Testy używają `pytest-homeassistant-custom-component`, które wymaga Linuksa lub WSL (Home Assistant nie działa natywnie na Windows, brakuje modułu `fcntl`).
 
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
+Linux / WSL:
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements_dev.txt
 ```
 
-Polecenia do uruchamiania testów i lintera zostaną dodane razem z kodem.
+Polecenia (CI uruchamia te same, plus `hacs/action` i `hassfest`):
+
+```bash
+ruff check .
+ruff format --check .
+pytest
+```
+
+Formatowanie: `ruff format .`
 
 Badanie serwisu pradcast: [docs/research/pradcast.md](docs/research/pradcast.md).
 

@@ -392,13 +392,13 @@ async def test_auth_failure_is_logged_and_stored_series_kept(
     assert calls() == 1  # the rejected request really happened
 
     assert _state(hass, entry, "buy").state != "unavailable"
-    assert caplog.text.count("Fake provider rejected the credentials") == 1
+    assert caplog.text.count("Fake provider rejected anonymous access") == 1
 
     # A rejected key is not asked again (and not logged again) at the next check.
     async_fire_time_changed(hass, later + timedelta(minutes=2))
     await hass.async_block_till_done()
     assert calls() == 1
-    assert caplog.text.count("Fake provider rejected the credentials") == 1
+    assert caplog.text.count("Fake provider rejected anonymous access") == 1
 
 
 async def test_unload_and_remove_entry(hass: HomeAssistant) -> None:
@@ -733,3 +733,96 @@ async def test_options_can_clear_the_api_key(
     assert fake_provider.validations == []
     assert "api_key" not in entry.options
     assert fake_provider.instances[-1]._config == {}
+
+
+# --- reauth and anonymous access ------------------------------------------
+
+
+def _reauth_flows(hass: HomeAssistant) -> list[dict[str, Any]]:
+    return [
+        flow
+        for flow in hass.config_entries.flow.async_progress()
+        if flow["context"]["source"] == "reauth"
+    ]
+
+
+async def test_rejected_typed_key_at_setup_starts_reauth(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = _entry(api_key="old-key")
+
+    await _setup(hass, entry)
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(_reauth_flows(hass)) == 1
+
+
+async def test_rejected_typed_key_while_running_starts_reauth_and_keeps_serving(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = await _setup(hass, _entry(api_key="old-key"))
+    monkeypatch.setattr(
+        HAFakeProvider.instances[0], "error", ProviderAuthError("denied")
+    )
+    later = NOON + timedelta(hours=7)  # a forecast refresh of tomorrow is due
+    freezer.move_to(later)
+    async_fire_time_changed(hass, later)
+    await hass.async_block_till_done()
+
+    assert len(_reauth_flows(hass)) == 1
+    assert _state(hass, entry, "buy").state != "unavailable"
+
+
+async def test_reauth_with_a_good_key_updates_and_reloads(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = await _setup(hass, _entry(api_key="old-key"))
+    flow = _reauth_flows(hass)[0]
+    assert flow["step_id"] == "reauth_confirm"
+    fake_provider.seed_error = None  # the new key is accepted
+
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"api_key": "new-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.options["api_key"] == "new-key"
+    assert entry.options["distribution_rate"] == 0.3  # nothing else changed
+    assert entry.state is ConfigEntryState.LOADED
+    assert fake_provider.instances[-1]._config == {"api_key": "new-key"}
+    assert _reauth_flows(hass) == []
+
+
+async def test_reauth_with_a_bad_key_shows_an_error(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = await _setup(hass, _entry(api_key="old-key"))
+    flow = _reauth_flows(hass)[0]
+
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"api_key": "still-bad"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert entry.data["api_key"] == "old-key"
+
+
+async def test_rejected_anonymous_access_is_an_error_with_a_hint(
+    hass: HomeAssistant, fake_provider, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = _entry()  # no key typed
+
+    await _setup(hass, entry)
+
+    assert _reauth_flows(hass) == []  # reauth is only for a typed key
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert "enter an API key in the integration options" in caplog.text

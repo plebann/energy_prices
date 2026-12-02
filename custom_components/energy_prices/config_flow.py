@@ -157,6 +157,41 @@ class EnergyPricesConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new API key after the Provider rejected the typed one."""
+        entry = self._get_reauth_entry()
+        settings = entry_settings(entry)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            api_key = user_input[CONF_API_KEY]
+            error = await check_api_key(self.hass, settings[CONF_PROVIDER], api_key)
+            if error is None:
+                del settings[CONF_PROVIDER]
+                return self.async_update_reload_and_abort(
+                    entry, options={**settings, CONF_API_KEY: api_key}
+                )
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_API_KEY): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.PASSWORD
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
 
 class EnergyPricesOptionsFlow(OptionsFlowWithReload):
     """Change every setting without removing the integration."""

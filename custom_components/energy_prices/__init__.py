@@ -68,7 +68,9 @@ async def async_setup_entry(
         tariff=Tariff.G11,
         output_resolution=OutputResolution.QUARTER_HOURLY,
     )
-    coordinator = PricesCoordinator(hass, entry, provider, fetcher, pricing)
+    coordinator = PricesCoordinator(
+        hass, entry, provider, fetcher, pricing, key_typed=CONF_API_KEY in data
+    )
     await fetcher.async_load()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator

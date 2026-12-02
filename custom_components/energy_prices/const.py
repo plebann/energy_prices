@@ -25,11 +25,13 @@ CONF_TARIFF = "tariff"
 CONF_LOWER_ZONE_DISTRIBUTION_RATE = "lower_zone_distribution_rate"
 CONF_OUTPUT_RESOLUTION = "output_resolution"
 DEFAULT_OUTPUT_RESOLUTION = OutputResolution.HOURLY.value
+# Entries made before the setting existed were served at 15 minutes.
+LEGACY_OUTPUT_RESOLUTION = OutputResolution.QUARTER_HOURLY.value
 
 
 def output_resolution(data: Mapping[str, Any], options: Mapping[str, Any]) -> str:
     """Chosen Output Resolution: the options win over the entry data."""
     return options.get(
         CONF_OUTPUT_RESOLUTION,
-        data.get(CONF_OUTPUT_RESOLUTION, DEFAULT_OUTPUT_RESOLUTION),
+        data.get(CONF_OUTPUT_RESOLUTION, LEGACY_OUTPUT_RESOLUTION),
     )

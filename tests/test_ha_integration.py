@@ -541,12 +541,16 @@ async def test_quarter_hourly_resolution_gives_quarter_attributes(
     assert len(_state(hass, entry, "sell").attributes["today"]) == 96
 
 
-async def test_entry_without_resolution_is_hourly(hass: HomeAssistant) -> None:
+async def test_entry_without_resolution_keeps_quarter_hourly(
+    hass: HomeAssistant,
+) -> None:
     data = {"provider": "ha_fake", "tariff": "G11", **FLOW_INPUT}
     del data["output_resolution"]
     entry = await _setup(hass, MockConfigEntry(domain=DOMAIN, data=data))
 
-    assert len(_state(hass, entry, "sell").attributes["today"]) == 24
+    assert (
+        len(_state(hass, entry, "sell").attributes["today"]) == 96
+    )  # entries from before #8 had no setting
 
 
 async def test_hourly_state_holds_within_the_hour_and_changes_on_its_boundary(

@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,11 +12,18 @@ from custom_components.energy_prices.price_series import (
 from custom_components.energy_prices.pricing import (
     PROSUMER_UPLIFT,
     VAT_RATE,
+    OutputResolution,
     PricingConfig,
     price_series,
 )
 
 WARSAW = ZoneInfo("Europe/Warsaw")
+
+
+def quarter_config(**kwargs: Any) -> PricingConfig:
+    return PricingConfig(output_resolution=OutputResolution.QUARTER_HOURLY, **kwargs)
+
+
 T0 = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
 
 
@@ -53,7 +61,7 @@ def test_vat_and_prosumer_uplift_are_separate_constants() -> None:
     ],
 )
 def test_buy_price(price_mwh: float, cap: float | None, expected: float) -> None:
-    config = PricingConfig(
+    config = quarter_config(
         distribution_rate=0.3, seller_margin=0.1, excise=0.005, price_cap=cap
     )
 
@@ -72,7 +80,7 @@ def test_buy_price(price_mwh: float, cap: float | None, expected: float) -> None
     ],
 )
 def test_sell_price(price_mwh: float, clip: bool, expected: float) -> None:
-    config = PricingConfig(
+    config = quarter_config(
         distribution_rate=0.3,
         seller_margin=0.1,
         excise=0.005,
@@ -86,7 +94,7 @@ def test_sell_price(price_mwh: float, clip: bool, expected: float) -> None:
 
 
 def test_clip_flag_does_not_touch_buy_price() -> None:
-    config = PricingConfig(distribution_rate=0.3, clip_negative_sell=True)
+    config = quarter_config(distribution_rate=0.3, clip_negative_sell=True)
 
     result = price_series([one(-100.0)], config)
 
@@ -94,7 +102,7 @@ def test_clip_flag_does_not_touch_buy_price() -> None:
 
 
 def test_kind_is_carried_to_both_results() -> None:
-    config = PricingConfig(distribution_rate=0.3)
+    config = quarter_config(distribution_rate=0.3)
     series = [one(400.0, IntervalKind.FORECAST), one(400.0)]
     expected = [IntervalKind.FORECAST, IntervalKind.PUBLISHED]
 
@@ -114,7 +122,7 @@ def test_kind_is_carried_to_both_results() -> None:
 )
 def test_dst_days_keep_every_interval_once(day: date, count: int) -> None:
     series = day_series(day)
-    config = PricingConfig(distribution_rate=0.3)
+    config = quarter_config(distribution_rate=0.3)
 
     result = price_series(series, config)
 

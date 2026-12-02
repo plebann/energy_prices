@@ -1,0 +1,11 @@
+{
+  "domain": "energy_prices",
+  "name": "Energy Prices",
+  "codeowners": ["@plebann"],
+  "documentation": "https://github.com/plebann/energy_prices",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/plebann/energy_prices/issues",
+  "requirements": [],
+  "version": "0.0.1"
+}

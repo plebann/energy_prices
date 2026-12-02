@@ -1,0 +1,18 @@
+"""Constants of the Energy Prices integration."""
+
+from __future__ import annotations
+
+DOMAIN = "energy_prices"
+
+DEFAULT_PROVIDER_ID = "pradcast"
+DEFAULT_EXCISE = 0.005
+DEFAULT_HORIZON = 1
+
+CONF_PROVIDER = "provider"
+CONF_API_KEY = "api_key"
+CONF_PRICE_SOURCE = "price_source"
+CONF_DISTRIBUTION_RATE = "distribution_rate"
+CONF_SELLER_MARGIN = "seller_margin"
+CONF_EXCISE = "excise"
+CONF_PRICE_CAP = "price_cap"
+CONF_CLIP_NEGATIVE_SELL = "clip_negative_sell"

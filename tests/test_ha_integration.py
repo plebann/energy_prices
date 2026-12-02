@@ -1,0 +1,366 @@
+"""Seam 4: the Home Assistant integration with a fake Provider."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import ClassVar
+
+import pytest
+import voluptuous as vol
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+
+from custom_components.energy_prices import config_flow
+from custom_components.energy_prices.const import DOMAIN
+from custom_components.energy_prices.price_series import (
+    INTERVAL_LENGTH,
+    Interval,
+    IntervalKind,
+)
+from custom_components.energy_prices.provider import (
+    ProviderAuthError,
+    ProviderError,
+    ProviderNetworkError,
+)
+from custom_components.energy_prices.registry import (
+    register_provider,
+    unregister_provider,
+)
+
+from .fake_provider import FakeProvider
+from .fetcher_harness import TODAY, TOMORROW, local
+
+NOON = local(TODAY, 12, 0)
+
+
+class HAFakeProvider(FakeProvider):
+    """Fake Provider whose seed series and failure are set before setup."""
+
+    id: ClassVar[str] = "ha_fake"
+    seed: ClassVar[list[Interval]] = []
+    seed_error: ClassVar[ProviderError | None] = None
+    instances: ClassVar[list[HAFakeProvider]] = []
+
+    def __init__(self, config, session) -> None:
+        super().__init__(config, session)
+        self.intervals = list(type(self).seed)
+        self.error = type(self).seed_error
+        type(self).instances.append(self)
+
+
+def _day(day, price_mwh: float, kind: IntervalKind) -> list[Interval]:
+    start = local(day)
+    count = 96
+    return [
+        Interval(
+            start + n * INTERVAL_LENGTH,
+            start + (n + 1) * INTERVAL_LENGTH,
+            price_mwh + n,
+            kind,
+        )
+        for n in range(count)
+    ]
+
+
+@pytest.fixture(autouse=True)
+def fake_provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[HAFakeProvider]]:
+    HAFakeProvider.seed = _day(TODAY, 100.0, IntervalKind.PUBLISHED)
+    HAFakeProvider.seed_error = None
+    HAFakeProvider.instances = []
+    register_provider(HAFakeProvider)
+    monkeypatch.setattr(config_flow, "DEFAULT_PROVIDER_ID", "ha_fake")
+    yield HAFakeProvider
+    unregister_provider("ha_fake")
+
+
+@pytest.fixture(autouse=True)
+def frozen_noon(freezer: FrozenDateTimeFactory) -> FrozenDateTimeFactory:
+    freezer.move_to(NOON)
+    return freezer
+
+
+FLOW_INPUT = {
+    "price_source": "tge_fixing_1",
+    "distribution_rate": 0.3,
+    "seller_margin": 0.1,
+    "excise": 0.005,
+    "clip_negative_sell": False,
+}
+
+
+def _entry(**overrides) -> MockConfigEntry:
+    data = {"provider": "ha_fake", **FLOW_INPUT, **overrides}
+    return MockConfigEntry(domain=DOMAIN, data=data)
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry | None = None):
+    entry = entry or _entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def _state(hass: HomeAssistant, entry: MockConfigEntry, kind: str):
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.entry_id}_{kind}"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    return state
+
+
+async def _flow(hass: HomeAssistant, user_input: dict | None = None):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    if user_input is None:
+        return result
+    return await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+
+
+# --- config flow ---------------------------------------------------------
+
+
+async def test_flow_creates_entry(hass: HomeAssistant) -> None:
+    result = await _flow(hass, FLOW_INPUT)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["distribution_rate"] == 0.3
+    assert result["data"]["provider"] == "ha_fake"
+    await hass.async_block_till_done()
+
+
+async def test_flow_excise_defaults_to_0_005(hass: HomeAssistant) -> None:
+    form = await _flow(hass)
+    defaults = {
+        str(key): key.default()
+        for key in form["data_schema"].schema
+        if key.default is not vol.UNDEFINED
+    }
+
+    assert defaults["excise"] == 0.005
+
+
+async def test_flow_second_instance_aborts(hass: HomeAssistant) -> None:
+    await _setup(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "single_instance_allowed"
+
+
+@pytest.mark.parametrize(
+    "field", ["distribution_rate", "seller_margin", "excise", "price_cap"]
+)
+async def test_flow_rejects_negative_values(hass: HomeAssistant, field: str) -> None:
+    with pytest.raises(InvalidData):
+        await _flow(hass, {**FLOW_INPUT, field: -0.01})
+
+
+async def test_flow_accepts_optional_price_cap(hass: HomeAssistant) -> None:
+    result = await _flow(hass, {**FLOW_INPUT, "price_cap": 0.5})
+
+    assert result["data"]["price_cap"] == 0.5
+    await hass.async_block_till_done()
+
+
+async def test_flow_checks_typed_api_key(hass: HomeAssistant, fake_provider) -> None:
+    result = await _flow(hass, {**FLOW_INPUT, "api_key": "secret"})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["api_key"] == "secret"
+    # the typed key reached the Provider that checked it
+    assert fake_provider.instances[0]._config == {"api_key": "secret"}
+    await hass.async_block_till_done()
+
+
+async def test_flow_skips_check_without_api_key(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("must not be asked")
+
+    result = await _flow(hass, FLOW_INPUT)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("error", "key"),
+    [
+        (ProviderAuthError("bad"), "invalid_auth"),
+        (ProviderNetworkError("down"), "cannot_connect"),
+    ],
+)
+async def test_flow_reports_key_check_failure(
+    hass: HomeAssistant, fake_provider, error: ProviderError, key: str
+) -> None:
+    fake_provider.seed_error = error
+
+    result = await _flow(hass, {**FLOW_INPUT, "api_key": "secret"})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": key}
+
+
+# --- sensors -------------------------------------------------------------
+
+
+async def test_sensors_show_current_interval_price(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    # 12:00 local is interval 48: 148 PLN/MWh -> 0.148 PLN/kWh net
+    buy = _state(hass, entry, "buy")
+    sell = _state(hass, entry, "sell")
+    assert float(buy.state) == round((0.148 + 0.1 + 0.005 + 0.3) * 1.23, 5)
+    assert float(sell.state) == round(0.148 * 1.23, 5)
+    assert buy.attributes["unit_of_measurement"] == "PLN/kWh"
+    assert "state_class" not in buy.attributes
+    assert "device_class" not in buy.attributes
+
+
+async def test_attributes_list_today_and_empty_tomorrow(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+
+    attributes = _state(hass, entry, "buy").attributes
+    assert len(attributes["today"]) == 96
+    assert attributes["tomorrow"] == []
+    first = attributes["today"][0]
+    assert first["start"] == "2026-12-02T00:00:00+01:00"
+    assert first["forecast"] is False
+    assert attributes["is_forecast"] is False
+
+
+async def test_forecast_is_marked(hass: HomeAssistant, fake_provider) -> None:
+    fake_provider.seed = _day(TODAY, 100.0, IntervalKind.PUBLISHED) + _day(
+        TOMORROW, 200.0, IntervalKind.FORECAST
+    )
+    entry = await _setup(hass)
+
+    attributes = _state(hass, entry, "sell").attributes
+    assert len(attributes["tomorrow"]) == 96
+    assert all(item["forecast"] for item in attributes["tomorrow"])
+    assert attributes["is_forecast"] is False
+
+
+async def test_is_forecast_for_forecast_current_interval(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = _day(TODAY, 100.0, IntervalKind.FORECAST)
+    entry = await _setup(hass)
+
+    assert _state(hass, entry, "buy").attributes["is_forecast"] is True
+
+
+async def test_state_changes_at_interval_boundary_without_requests(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass)
+    provider = HAFakeProvider.instances[0]
+    calls = 0
+    original = provider.fetch
+
+    async def counting(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return await original(*args, **kwargs)
+
+    provider.fetch = counting  # type: ignore[method-assign]
+    before = _state(hass, entry, "sell").state
+
+    freezer.move_to(NOON + INTERVAL_LENGTH)
+    async_fire_time_changed(hass, NOON + INTERVAL_LENGTH)
+    await hass.async_block_till_done()
+
+    after = _state(hass, entry, "sell").state
+    assert float(after) == round(0.149 * 1.23, 5)
+    assert after != before
+    assert calls == 0
+
+
+async def test_provider_failure_is_logged_with_provider_name(
+    hass: HomeAssistant,
+    fake_provider,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake_provider.seed_error = ProviderNetworkError("boom")
+    caplog.set_level(logging.WARNING)
+
+    await _setup(hass)
+
+    assert any(
+        "Fake provider" in record.getMessage() and "boom" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+async def test_failure_serves_stored_series_until_it_ends(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass)
+    HAFakeProvider.instances[0].error = ProviderNetworkError("down")
+
+    freezer.move_to(NOON + timedelta(hours=1))
+    async_fire_time_changed(hass, NOON + timedelta(hours=1, seconds=1))
+    await hass.async_block_till_done()
+    assert _state(hass, entry, "buy").state != "unavailable"
+
+    end_of_series = local(TOMORROW)
+    freezer.move_to(end_of_series)
+    async_fire_time_changed(hass, end_of_series + timedelta(seconds=1))
+    await hass.async_block_till_done()
+    assert _state(hass, entry, "buy").state == "unavailable"
+    assert _state(hass, entry, "sell").state == "unavailable"
+
+
+async def test_unavailable_without_any_data(hass: HomeAssistant, fake_provider) -> None:
+    fake_provider.seed = []
+
+    entry = await _setup(hass)
+
+    assert _state(hass, entry, "buy").state == "unavailable"
+
+
+async def test_auth_failure_is_logged_and_stored_series_kept(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    entry = await _setup(hass)
+    HAFakeProvider.instances[0].error = ProviderAuthError("denied")
+    # Tomorrow's day is chased; force a request by moving into a later check.
+    later = local(TODAY, 18, 0)
+    freezer.move_to(later)
+    async_fire_time_changed(hass, later)
+    await hass.async_block_till_done()
+
+    assert _state(hass, entry, "buy").state != "unavailable"
+    assert "Fake provider rejected the credentials" in caplog.text
+
+
+async def test_unload_and_remove_entry(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+    assert await hass.config_entries.async_remove(entry.entry_id)

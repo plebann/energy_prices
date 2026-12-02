@@ -87,8 +87,8 @@ A PGE distribution tariff (G11, G12, G12w, G12e) that decides how many **Tariff 
 _Avoid_: Plan, rate plan
 
 **Tariff Zone**:
-A time-of-day (and day-type) band of a **Tariff** with its own **Distribution Rate**.
-_Avoid_: Tier, band
+A time-of-day (and day-type) band of a **Tariff** with its own **Distribution Rate**, either `high` (the pricier one) or `low` (the cheaper one). The one active at the current moment is what users mean by "the active tariff".
+_Avoid_: Tier, band, active tariff, higher/lower
 
 **Distribution Rate**:
 The net per-kWh price the user enters for one **Tariff Zone**.

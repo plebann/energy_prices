@@ -3,7 +3,46 @@ target-version = "py313"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# Profile modelled on Home Assistant core (home-assistant/core pyproject.toml).
+select = [
+    "E", "F", "W", "I", "UP", "B", "SIM", "RUF",
+    "ASYNC", "BLE", "C4", "DTZ003", "DTZ004", "DTZ011", "FURB", "G", "LOG",
+    "N804", "N805", "N806", "N815", "PERF", "PIE", "PL", "PT", "PTH", "PYI",
+    "RET", "SLF", "T20", "TID", "TRY",
+    "S102", "S307", "S608",
+]
+ignore = [
+    "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004",
+    "PT011", "PT018", "RUF012", "SIM102", "SIM103", "SIM108", "SIM115",
+    "TRY003", "TRY400", "B008", "ASYNC109", "ASYNC110",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Relative imports are the norm inside a custom integration.
+"custom_components/**" = ["TID252"]
+"tests/**" = ["SLF001", "PLR2004", "S101"]
+# _parse raises ProviderResponseError inside the try on purpose; the handler
+# re-raises it unchanged and wraps only malformed-shape errors.
+"custom_components/energy_prices/providers/pradcast.py" = ["TRY301"]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["custom_components"]
+check_untyped_defs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_subclassing_any = true
+warn_return_any = true
+warn_unreachable = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+strict_equality = true
+no_implicit_optional = true
+local_partial_types = true
+enable_error_code = ["deprecated", "ignore-without-code", "truthy-bool"]
+disable_error_code = ["annotation-unchecked", "import-untyped"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -38,6 +38,7 @@ from custom_components.energy_prices.registry import (
     register_provider,
     unregister_provider,
 )
+from custom_components.energy_prices.sensor import PriceSensor
 
 from .fake_provider import FakeProvider
 from .fetcher_harness import TODAY, TOMORROW, local
@@ -420,8 +421,6 @@ async def test_is_forecast_follows_the_current_interval_across_a_boundary(
 
 
 def test_long_series_attributes_stay_out_of_the_recorder() -> None:
-    from custom_components.energy_prices.sensor import PriceSensor
-
     assert {"today", "tomorrow"} <= PriceSensor._unrecorded_attributes
 
 

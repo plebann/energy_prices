@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Self
 
 import aiohttp
 
@@ -50,7 +50,7 @@ class FakeResponse:
     body: str = ""
     headers: dict[str, str] = field(default_factory=dict)
 
-    async def __aenter__(self) -> FakeResponse:
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *exc: object) -> None:

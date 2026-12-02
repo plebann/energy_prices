@@ -435,3 +435,47 @@ async def test_stored_moments_without_a_timezone_start_an_empty_store(
 
     assert len(rig.provider.calls) == 1
     assert len(rig.fetcher.series) == 192
+
+
+async def test_retry_after_counts_from_the_moment_the_answer_arrived() -> None:
+    rig = rig_at(8)
+    await rig.fetcher.async_load()
+    rig.provider.fetch_duration = timedelta(seconds=20)
+    rig.provider.error = ProviderRateLimitError(timedelta(seconds=60))
+
+    await rig.fetcher.async_update()  # answered with 429 at 08:00:20
+    await rig.run(timedelta(seconds=40), step=timedelta(seconds=10))  # to 08:01:00
+    assert len(rig.provider.calls) == 1
+
+    await rig.run(timedelta(seconds=30), step=timedelta(seconds=10))  # to 08:01:30
+    assert len(rig.provider.calls) == 2
+
+
+async def test_backoff_survives_a_day_of_failures() -> None:
+    rig = rig_at(12)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW, count=95)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+    rig.provider.error = ProviderNetworkError("down")
+
+    await rig.run(timedelta(hours=40))  # about 80 failures in a row
+
+    gaps = [b - a for (a, _, _), (b, _, _) in pairwise(rig.provider.calls)]
+    assert gaps[-1] == timedelta(minutes=30)
+
+
+async def test_a_new_day_is_fetched_even_while_another_day_is_retried_hourly() -> None:
+    rig = Rig(local(TODAY, 23, 30), horizon=3)
+    for offset in range(4):
+        rig.provider.serve_day(TODAY + timedelta(days=offset))
+    rig.provider.serve_day(TOMORROW, count=95)  # keeps being retried every hour
+    rig.provider.serve_day(TODAY + timedelta(days=4), IntervalKind.FORECAST)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+
+    await rig.run(timedelta(hours=24))
+
+    new_day = TODAY + timedelta(days=4)
+    asked = [when for when, _, last in rig.provider.calls if last == new_day]
+    assert asked[:1] == [local(TOMORROW, 6)]

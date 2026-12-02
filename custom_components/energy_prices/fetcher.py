@@ -142,14 +142,14 @@ class PriceFetcher:
         try:
             fetched = await self._provider.fetch(self._source, first_day, last_day)
         except ProviderRateLimitError as error:
-            self._paused_until = now + max(error.retry_after, BACKOFF_BASE)
+            self._paused_until = self._clock() + max(error.retry_after, BACKOFF_BASE)
             await self._save()
             return
         except ProviderAuthError:
             raise
         except ProviderError as error:
             self._failures += 1
-            wait = min(BACKOFF_BASE * 2 ** (self._failures - 1), BACKOFF_CEILING)
+            wait = min(BACKOFF_BASE * 2 ** min(self._failures - 1, 5), BACKOFF_CEILING)
             self._backoff_until = now + wait
             _LOGGER.warning(
                 "Provider %s failed (%s); retrying in %s",
@@ -227,7 +227,7 @@ class PriceFetcher:
         if self._last_query is not None and self._known_horizon == self._horizon:
             # A day that just rolled in at midnight counts as asked at midnight.
             midnight = _at(_local_day(now), time())
-            return max(self._last_query, midnight) + FORECAST_REFRESH
+            return midnight + FORECAST_REFRESH
         return now  # first start or a wider horizon: fetch what is missing
 
     def _merge(self, fetched: list[Interval]) -> None:

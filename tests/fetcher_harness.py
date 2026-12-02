@@ -60,6 +60,7 @@ class RecordingProvider(FakeProvider):
         self.clock = clock
         self.calls: list[tuple[datetime, date, date]] = []
         self.window_end = time(11, 0)
+        self.fetch_duration = timedelta(0)
 
     def publication_schedule(self, source: PriceSource) -> PublicationSchedule:
         return PublicationSchedule(time(10, 0), self.window_end)
@@ -68,6 +69,7 @@ class RecordingProvider(FakeProvider):
         self, source: PriceSource, first_day: date, last_day: date
     ) -> list[Interval]:
         self.calls.append((self.clock.now, first_day, last_day))
+        self.clock.advance(self.fetch_duration)
         return await super().fetch(source, first_day, last_day)
 
     def serve_day(

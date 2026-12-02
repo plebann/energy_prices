@@ -53,6 +53,7 @@ class HAFakeProvider(FakeProvider):
     seed: ClassVar[list[Interval]] = []
     seed_error: ClassVar[ProviderError | None] = None
     instances: ClassVar[list[HAFakeProvider]] = []
+    fetch_count: ClassVar[int] = 0
 
     def __init__(
         self, config: Mapping[str, str], session: aiohttp.ClientSession | None
@@ -61,6 +62,10 @@ class HAFakeProvider(FakeProvider):
         self.intervals = list(type(self).seed)
         self.error = type(self).seed_error
         type(self).instances.append(self)
+
+    async def fetch(self, *args: Any, **kwargs: Any) -> list[Interval]:
+        type(self).fetch_count += 1
+        return await super().fetch(*args, **kwargs)
 
 
 def _count_fetches(
@@ -97,6 +102,7 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[HAFakeProvid
     HAFakeProvider.seed = _day(TODAY, 100.0, IntervalKind.PUBLISHED)
     HAFakeProvider.seed_error = None
     HAFakeProvider.instances = []
+    HAFakeProvider.fetch_count = 0
     register_provider(HAFakeProvider)
     monkeypatch.setattr(config_flow, "DEFAULT_PROVIDER_ID", "ha_fake")
     yield HAFakeProvider
@@ -115,11 +121,12 @@ FLOW_INPUT = {
     "seller_margin": 0.1,
     "excise": 0.005,
     "clip_negative_sell": False,
+    "output_resolution": "15",
 }
 
 
 def _entry(**overrides: Any) -> MockConfigEntry:
-    data = {"provider": "ha_fake", **FLOW_INPUT, **overrides}
+    data = {"provider": "ha_fake", "tariff": "G11", **FLOW_INPUT, **overrides}
     return MockConfigEntry(domain=DOMAIN, data=data)
 
 
@@ -144,14 +151,27 @@ def _state(hass: HomeAssistant, entry: MockConfigEntry, kind: str):
     return state
 
 
-async def _flow(hass: HomeAssistant, user_input: dict | None = None):
+async def _flow(
+    hass: HomeAssistant, user_input: dict | None = None, tariff: str = "G11"
+):
+    """Walk the tariff step and, given input, the details step."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
     )
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"tariff": tariff}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "details"
     if user_input is None:
         return result
     return await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+
+
+def _field_names(form) -> set[str]:
+    return {str(key) for key in form["data_schema"].schema}
 
 
 # --- config flow ---------------------------------------------------------
@@ -445,3 +465,142 @@ async def test_flow_parallel_second_flow_is_refused(hass: HomeAssistant) -> None
     )
     assert created["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
+
+
+# --- tariffs and output resolution ----------------------------------------
+
+TWO_ZONE = {"lower_zone_distribution_rate": 0.1}
+
+
+async def test_flow_g11_asks_for_one_distribution_rate(hass: HomeAssistant) -> None:
+    form = await _flow(hass, tariff="G11")
+
+    names = _field_names(form)
+    assert "distribution_rate" in names
+    assert "lower_zone_distribution_rate" not in names
+
+
+@pytest.mark.parametrize("tariff", ["G12", "G12w", "G12e"])
+async def test_flow_two_zone_tariffs_ask_for_two_rates(
+    hass: HomeAssistant, tariff: str
+) -> None:
+    form = await _flow(hass, tariff=tariff)
+
+    names = _field_names(form)
+    assert {"distribution_rate", "lower_zone_distribution_rate"} <= names
+
+
+async def test_flow_two_zone_entry_stores_tariff_and_both_rates(
+    hass: HomeAssistant,
+) -> None:
+    result = await _flow(hass, {**FLOW_INPUT, **TWO_ZONE}, tariff="G12")
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["tariff"] == "G12"
+    assert result["data"]["lower_zone_distribution_rate"] == 0.1
+    await hass.async_block_till_done()
+
+
+async def test_flow_requires_lower_rate_for_two_zone_tariff(
+    hass: HomeAssistant,
+) -> None:
+    with pytest.raises(InvalidData):
+        await _flow(hass, FLOW_INPUT, tariff="G12")
+
+
+async def test_flow_resolution_defaults_to_hourly(hass: HomeAssistant) -> None:
+    form = await _flow(hass)
+    defaults = {
+        str(key): key.default()
+        for key in form["data_schema"].schema
+        if key.default is not vol.UNDEFINED
+    }
+
+    assert defaults["output_resolution"] == "60"
+
+
+async def test_hourly_resolution_gives_hourly_state_and_attributes(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(output_resolution="60"))
+
+    # hour 12 is the mean of quarters 48..51: 149.5 PLN/MWh
+    sell = _state(hass, entry, "sell")
+    assert float(sell.state) == round(0.1495 * 1.23, 5)
+    assert len(sell.attributes["today"]) == 24
+    first = sell.attributes["today"][0]
+    assert first["start"] == "2026-12-02T00:00:00+01:00"
+    assert first["end"] == "2026-12-02T01:00:00+01:00"
+
+
+async def test_quarter_hourly_resolution_gives_quarter_attributes(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(output_resolution="15"))
+
+    assert len(_state(hass, entry, "sell").attributes["today"]) == 96
+
+
+async def test_entry_without_resolution_is_hourly(hass: HomeAssistant) -> None:
+    data = {"provider": "ha_fake", "tariff": "G11", **FLOW_INPUT}
+    del data["output_resolution"]
+    entry = await _setup(hass, MockConfigEntry(domain=DOMAIN, data=data))
+
+    assert len(_state(hass, entry, "sell").attributes["today"]) == 24
+
+
+async def test_hourly_state_holds_within_the_hour_and_changes_on_its_boundary(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(output_resolution="60"))
+    before = _state(hass, entry, "sell").state
+
+    freezer.move_to(NOON + INTERVAL_LENGTH)
+    async_fire_time_changed(hass, NOON + INTERVAL_LENGTH)
+    await hass.async_block_till_done()
+    assert _state(hass, entry, "sell").state == before
+
+    hour = NOON + timedelta(hours=1)
+    freezer.move_to(hour)
+    async_fire_time_changed(hass, hour)
+    await hass.async_block_till_done()
+    assert float(_state(hass, entry, "sell").state) == round(0.1535 * 1.23, 5)
+
+
+async def test_two_zone_sensor_picks_distribution_of_the_current_zone(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
+
+    # 12:00 on a December day is G12's higher zone
+    assert float(_state(hass, entry, "buy").state) == round(
+        (0.1495 + 0.1 + 0.005 + 0.3) * 1.23, 5
+    )
+
+    # 13:00 starts the cheaper midday zone in winter
+    freezer.move_to(NOON + timedelta(hours=1))
+    async_fire_time_changed(hass, NOON + timedelta(hours=1))
+    await hass.async_block_till_done()
+    assert float(_state(hass, entry, "buy").state) == round(
+        (0.1535 + 0.1 + 0.005 + 0.1) * 1.23, 5
+    )
+
+
+async def test_options_flow_changes_resolution_without_requests(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(output_resolution="15"))
+    assert len(_state(hass, entry, "buy").attributes["today"]) == 96
+    fetches_before = HAFakeProvider.fetch_count
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    assert form["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"output_resolution": "60"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(_state(hass, entry, "buy").attributes["today"]) == 24
+    assert HAFakeProvider.fetch_count == fetches_before

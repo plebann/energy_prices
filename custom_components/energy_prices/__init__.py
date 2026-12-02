@@ -16,11 +16,15 @@ from .const import (
     CONF_CLIP_NEGATIVE_SELL,
     CONF_DISTRIBUTION_RATE,
     CONF_EXCISE,
+    CONF_LOWER_ZONE_DISTRIBUTION_RATE,
+    CONF_OUTPUT_RESOLUTION,
     CONF_PRICE_CAP,
     CONF_PRICE_SOURCE,
     CONF_PROVIDER,
     CONF_SELLER_MARGIN,
+    CONF_TARIFF,
     DEFAULT_HORIZON,
+    DEFAULT_OUTPUT_RESOLUTION,
     DEFAULT_PROVIDER_ID,
     DOMAIN,
 )
@@ -29,7 +33,7 @@ from .fetcher import PriceFetcher
 from .pricing import OutputResolution, PricingConfig
 from .provider import PriceSource
 from .registry import create_provider
-from .tariff import Tariff
+from .tariff import Tariff, has_two_zones
 
 PLATFORMS = [Platform.SENSOR]
 
@@ -45,6 +49,7 @@ async def async_setup_entry(
 ) -> bool:
     """Build the Provider, the fetch plan and the coordinator, then the sensors."""
     data = entry.data
+    tariff = Tariff(data.get(CONF_TARIFF, Tariff.G11))
     provider_config = {CONF_API_KEY: data[CONF_API_KEY]} if CONF_API_KEY in data else {}
     provider = create_provider(
         data.get(CONF_PROVIDER, DEFAULT_PROVIDER_ID),
@@ -64,8 +69,18 @@ async def async_setup_entry(
         excise=data[CONF_EXCISE],
         price_cap=data.get(CONF_PRICE_CAP),
         clip_negative_sell=data[CONF_CLIP_NEGATIVE_SELL],
-        tariff=Tariff.G11,
-        output_resolution=OutputResolution.QUARTER_HOURLY,
+        tariff=tariff,
+        lower_zone_distribution_rate=(
+            data.get(CONF_LOWER_ZONE_DISTRIBUTION_RATE)
+            if has_two_zones(tariff)
+            else None
+        ),
+        output_resolution=OutputResolution(
+            entry.options.get(
+                CONF_OUTPUT_RESOLUTION,
+                data.get(CONF_OUTPUT_RESOLUTION, DEFAULT_OUTPUT_RESOLUTION),
+            )
+        ),
     )
     coordinator = PricesCoordinator(hass, entry, provider, fetcher, pricing)
     await fetcher.async_load()

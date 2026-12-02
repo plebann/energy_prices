@@ -2,16 +2,25 @@
   "config": {
     "step": {
       "user": {
-        "title": "Energy Prices - taryfa G11",
+        "title": "Energy Prices - taryfa",
+        "description": "Wybierz taryfę dystrybucyjną PGE. Taryfy dwustrefowe (G12, G12w, G12e) wymagają dwóch cen dystrybucji.",
+        "data": {
+          "tariff": "Taryfa"
+        }
+      },
+      "details": {
+        "title": "Energy Prices - ceny",
         "description": "Kwoty wpisz netto w PLN/kWh; sensory pokazują ceny z VAT. Klucz API pradcast jest opcjonalny.",
         "data": {
           "api_key": "Klucz API pradcast (opcjonalnie)",
           "price_source": "Źródło ceny",
-          "distribution_rate": "Cena dystrybucji",
+          "distribution_rate": "Cena dystrybucji (G11 lub strefa droższa)",
+          "lower_zone_distribution_rate": "Cena dystrybucji strefy tańszej",
           "seller_margin": "Marża sprzedawcy",
           "excise": "Akcyza",
           "price_cap": "Limit ceny energii (opcjonalnie)",
-          "clip_negative_sell": "Obcinaj ujemne ceny sprzedaży do zera"
+          "clip_negative_sell": "Obcinaj ujemne ceny sprzedaży do zera",
+          "output_resolution": "Rozdzielczość wyjściowa"
         }
       }
     },
@@ -24,11 +33,27 @@
       "already_in_progress": "Integracja jest już w trakcie konfiguracji."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Energy Prices - opcje",
+        "data": {
+          "output_resolution": "Rozdzielczość wyjściowa"
+        }
+      }
+    }
+  },
   "selector": {
     "price_source": {
       "options": {
         "rce": "RCE",
         "tge_fixing_1": "TGE Fixing 1"
+      }
+    },
+    "output_resolution": {
+      "options": {
+        "60": "Godzinowa",
+        "15": "15-minutowa"
       }
     }
   },

@@ -36,6 +36,6 @@ Pełna bramka (to samo robi CI): lint, format check, testy, plus `hacs/action` i
 
 ## SonarCloud
 
-Analiza automatyczna (bez skanu w CI). Wyniki dla PR: `https://sonarcloud.io/api/issues/search?componentKeys=energy_prices&pullRequest=<n>&resolved=false`.
+Skan w GitHub Actions (`sonarqube-scan-action` w `ci.yml`, sekret `SONAR_TOKEN`, konfiguracja w `sonar-project.properties`, pokrycie z `coverage.xml`, quality gate przez `sonar.qualitygate.wait`). Automatic Analysis musi być wyłączona w SonarCloud. Wyniki dla PR: `https://sonarcloud.io/api/issues/search?componentKeys=energy_prices&pullRequest=<n>&resolved=false`.
 
 Wyciszanie fałszywych alarmów (np. wymuszona przez HA sygnatura `async_setup_entry`): `# NOSONAR(S1234)` lub `# NOSONAR(S1234, S5678)`, klucze reguł bez prefiksu `python:`, bez tekstu po nawiasie i bez przecinka na końcu (inaczej reguła S7632). Uzasadnienie w osobnym komentarzu linię wyżej. Źródło: https://community.sonarsource.com/t/python-issue-suppression-improvements-nosonar-and-new-rules/145017

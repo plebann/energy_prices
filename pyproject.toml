@@ -50,3 +50,4 @@ asyncio_mode = "auto"
 
 [tool.coverage.run]
 branch = true
+relative_files = true

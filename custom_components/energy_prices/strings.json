@@ -20,7 +20,15 @@
           "excise": "Excise",
           "price_cap": "Energy price cap (optional)",
           "clip_negative_sell": "Clip negative sell prices to zero",
+          "horizon": "Planning horizon",
           "output_resolution": "Output resolution"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Energy Prices - new API key",
+        "description": "pradcast rejected the API key. Enter a valid key, or clear the key in the integration options to use anonymous access.",
+        "data": {
+          "api_key": "pradcast API key"
         }
       }
     },
@@ -30,17 +38,32 @@
     },
     "abort": {
       "single_instance_allowed": "The integration is already configured.",
-      "already_in_progress": "The integration is already being configured."
+      "already_in_progress": "The integration is already being configured.",
+      "reauth_successful": "The API key was updated."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Energy Prices - options",
+        "description": "Enter amounts as net PLN/kWh; the sensors show prices with VAT. Without an API key the integration uses anonymous access, which pradcast may limit or switch off: if prices stop arriving, enter a key.",
         "data": {
+          "api_key": "pradcast API key (optional)",
+          "price_source": "Price source",
+          "distribution_rate": "Distribution rate (G11 or pricier zone)",
+          "lower_zone_distribution_rate": "Distribution rate of the cheaper zone",
+          "seller_margin": "Seller margin",
+          "excise": "Excise",
+          "price_cap": "Energy price cap (optional)",
+          "clip_negative_sell": "Clip negative sell prices to zero",
+          "horizon": "Planning horizon",
           "output_resolution": "Output resolution"
         }
       }
+    },
+    "error": {
+      "invalid_auth": "The API key was rejected.",
+      "cannot_connect": "The API key could not be checked. Try again later."
     }
   },
   "selector": {
@@ -48,6 +71,13 @@
       "options": {
         "rce": "RCE",
         "tge_fixing_1": "TGE Fixing 1"
+      }
+    },
+    "horizon": {
+      "options": {
+        "1": "D+1 (tomorrow)",
+        "2": "D+2",
+        "3": "D+3"
       }
     },
     "output_resolution": {

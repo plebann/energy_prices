@@ -7,15 +7,17 @@ from itertools import pairwise
 
 import pytest
 
+from custom_components.energy_prices.fetcher import PriceFetcher
 from custom_components.energy_prices.price_series import IntervalKind
 from custom_components.energy_prices.provider import (
     LOCAL_TIMEZONE,
+    PriceSource,
     ProviderAuthError,
     ProviderNetworkError,
     ProviderRateLimitError,
 )
 
-from .fetcher_harness import TODAY, TOMORROW, Rig, local
+from .fetcher_harness import SOURCE, TODAY, TOMORROW, Rig, local
 
 
 def rig_at(hour: int, minute: int = 0, horizon: int = 1) -> Rig:
@@ -423,6 +425,7 @@ async def test_stored_moments_without_a_timezone_start_an_empty_store(
     rig.provider.serve_day(TOMORROW)
     naive = "2026-12-02T07:00:00"
     rig.storage.data = {
+        "source": SOURCE.value,
         "intervals": [],
         "attempts": {"2026-12-02": naive} if field == "attempts" else {},
         "last_query": naive if field == "last_query" else None,
@@ -490,4 +493,58 @@ async def test_a_rejected_key_is_retried_only_after_the_backoff_ceiling() -> Non
 
     await rig.run(timedelta(minutes=29))  # no further request, no further error
 
+    assert len(rig.provider.calls) == 1
+
+
+async def test_stored_series_of_another_price_source_is_not_reused() -> None:
+    rig = rig_at(12)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+    rig.provider.calls.clear()
+
+    rig.fetcher = PriceFetcher(rig.provider, PriceSource.RCE, 1, rig.storage, rig.clock)
+    await rig.fetcher.async_load()
+    assert rig.fetcher.series == []
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == 1
+
+
+async def test_a_store_without_a_price_source_tag_is_not_reused() -> None:
+    # Its Price Source cannot be established, so switching source before the
+    # next fetch must not treat the old prices as the new source's.
+    rig = rig_at(12)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+    assert rig.storage.data is not None
+    del rig.storage.data["source"]
+    rig.provider.calls.clear()
+
+    await rig.restart()
+    assert rig.fetcher.series == []
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == 1
+
+
+async def test_changing_the_price_source_keeps_the_request_pause() -> None:
+    rig = rig_at(12)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    await rig.fetcher.async_load()
+    rig.provider.error = ProviderRateLimitError(timedelta(minutes=30))
+    await rig.fetcher.async_update()  # stores a pause of 30 minutes
+    rig.provider.error = None
+    rig.provider.calls.clear()
+
+    rig.fetcher = PriceFetcher(rig.provider, PriceSource.RCE, 1, rig.storage, rig.clock)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+    assert rig.provider.calls == []  # still paused
+
+    await rig.run(timedelta(minutes=31))
     assert len(rig.provider.calls) == 1

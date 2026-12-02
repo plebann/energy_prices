@@ -28,9 +28,11 @@ host-only (no external CLIs). See `docs/agents/cross-model.json`.
 
 Testy HA działają tylko na Linuksie/WSL (brak `fcntl` na Windows); środowisko: `pip install -r requirements_dev.txt`.
 
-- Testy: `pytest`
+- Testy: `bash scripts/test.sh` (na Windows sam uruchamia się w WSL, venv w `~/.cache/energy_prices/venv`; argumenty trafiają do pytest, np. `bash scripts/test.sh -k fetcher`); na Linuksie/WSL można też `pytest`
 - Linter: `ruff check .`
 - Format (sprawdzenie): `ruff format --check .`; naprawa: `ruff format .`
+- Typy: `mypy` (konfiguracja w `pyproject.toml`, tylko `custom_components`)
+- Hook lokalny: `pre-commit install` (ruff, ruff format, mypy przy commicie, testy przy pushu); ręcznie `pre-commit run --all-files`
 
 Pełna bramka (to samo robi CI): lint, format check, testy, plus `hacs/action` i `hassfest` w GitHub Actions.
 

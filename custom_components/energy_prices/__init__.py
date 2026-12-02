@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -17,22 +18,24 @@ from .const import (
     CONF_CLIP_NEGATIVE_SELL,
     CONF_DISTRIBUTION_RATE,
     CONF_EXCISE,
+    CONF_HORIZON,
     CONF_LOWER_ZONE_DISTRIBUTION_RATE,
+    CONF_OUTPUT_RESOLUTION,
     CONF_PRICE_CAP,
     CONF_PRICE_SOURCE,
     CONF_PROVIDER,
     CONF_SELLER_MARGIN,
     CONF_TARIFF,
     DEFAULT_HORIZON,
-    DEFAULT_PROVIDER_ID,
     DOMAIN,
-    output_resolution,
+    LEGACY_OUTPUT_RESOLUTION,
 )
 from .coordinator import PricesCoordinator
 from .fetcher import PriceFetcher
 from .pricing import OutputResolution, PricingConfig
 from .provider import PriceSource
 from .registry import create_provider
+from .settings import entry_settings
 from .tariff import Tariff, has_two_zones
 
 PLATFORMS = [Platform.SENSOR]
@@ -44,24 +47,25 @@ def _store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
     return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
 
 
-def _pricing_config(entry: ConfigEntry) -> PricingConfig:
+def _pricing_config(settings: Mapping[str, Any]) -> PricingConfig:
     """Build the pricing settings; a bad stored value is a readable setup error."""
-    data = entry.data
     try:
-        tariff = Tariff(data.get(CONF_TARIFF, Tariff.G11))
+        tariff = Tariff(settings.get(CONF_TARIFF, Tariff.G11))
         return PricingConfig(
-            distribution_rate=data[CONF_DISTRIBUTION_RATE],
-            seller_margin=data[CONF_SELLER_MARGIN],
-            excise=data[CONF_EXCISE],
-            price_cap=data.get(CONF_PRICE_CAP),
-            clip_negative_sell=data[CONF_CLIP_NEGATIVE_SELL],
+            distribution_rate=settings[CONF_DISTRIBUTION_RATE],
+            seller_margin=settings[CONF_SELLER_MARGIN],
+            excise=settings[CONF_EXCISE],
+            price_cap=settings.get(CONF_PRICE_CAP),
+            clip_negative_sell=settings[CONF_CLIP_NEGATIVE_SELL],
             tariff=tariff,
             lower_zone_distribution_rate=(
-                data.get(CONF_LOWER_ZONE_DISTRIBUTION_RATE)
+                settings.get(CONF_LOWER_ZONE_DISTRIBUTION_RATE)
                 if has_two_zones(tariff)
                 else None
             ),
-            output_resolution=OutputResolution(output_resolution(data, entry.options)),
+            output_resolution=OutputResolution(
+                settings.get(CONF_OUTPUT_RESOLUTION, LEGACY_OUTPUT_RESOLUTION)
+            ),
         )
     except (ValueError, KeyError) as error:
         raise ConfigEntryError(f"Invalid stored settings: {error}") from error
@@ -71,22 +75,24 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: EnergyPricesConfigEntry
 ) -> bool:
     """Build the Provider, the fetch plan and the coordinator, then the sensors."""
-    data = entry.data
-    pricing = _pricing_config(entry)
+    data = entry_settings(entry)
+    pricing = _pricing_config(data)
     provider_config = {CONF_API_KEY: data[CONF_API_KEY]} if CONF_API_KEY in data else {}
     provider = create_provider(
-        data.get(CONF_PROVIDER, DEFAULT_PROVIDER_ID),
+        data[CONF_PROVIDER],
         provider_config,
         async_get_clientsession(hass),
     )
     fetcher = PriceFetcher(
         provider,
         PriceSource(data[CONF_PRICE_SOURCE]),
-        DEFAULT_HORIZON,
+        data.get(CONF_HORIZON, DEFAULT_HORIZON),
         _store(hass, entry),
         dt_util.utcnow,
     )
-    coordinator = PricesCoordinator(hass, entry, provider, fetcher, pricing)
+    coordinator = PricesCoordinator(
+        hass, entry, provider, fetcher, pricing, key_typed=CONF_API_KEY in data
+    )
     await fetcher.async_load()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator

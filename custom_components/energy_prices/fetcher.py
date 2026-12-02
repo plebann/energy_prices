@@ -95,6 +95,12 @@ class PriceFetcher:
         data = await self._storage.async_load()
         if not data:
             return
+        if data.get("source") != self._source.value:
+            # Prices and attempts belong to the other (or an unknown) Price Source,
+            # but a Retry-After pause is the Provider's and still holds.
+            _LOGGER.info("Stored prices are not of this Price Source; starting empty")
+            self._restore_pause(data)
+            return
         try:
             self._restore(data)
         except (KeyError, ValueError, TypeError, AttributeError):
@@ -106,6 +112,12 @@ class PriceFetcher:
             self._paused_until = None
             self._backoff_until = None
             self._failures = 0
+
+    def _restore_pause(self, data: dict[str, Any]) -> None:
+        try:
+            self._paused_until = _optional_datetime(data["paused_until"])
+        except (KeyError, ValueError, TypeError, AttributeError):
+            self._paused_until = None
 
     def _restore(self, data: dict[str, Any]) -> None:
         self._intervals = {
@@ -257,6 +269,7 @@ class PriceFetcher:
     async def _save(self) -> None:
         await self._storage.async_save(
             {
+                "source": self._source.value,
                 "intervals": [
                     [
                         i.start.isoformat(),

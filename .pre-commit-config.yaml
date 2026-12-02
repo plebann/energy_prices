@@ -1,0 +1,31 @@
+# Local hooks use the tools from requirements_dev.txt, so versions match CI.
+# Setup: pip install -r requirements_dev.txt && pre-commit install
+# (also installs the pre-push hook that runs the tests).
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: ruff format
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: mypy
+        language: system
+        # Whole-project check (config in pyproject.toml), not per file.
+        pass_filenames: false
+        files: ^custom_components/.*\.py$|^pyproject\.toml$
+      - id: pytest
+        name: pytest (WSL on Windows)
+        entry: bash scripts/test.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

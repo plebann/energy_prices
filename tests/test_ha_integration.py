@@ -621,9 +621,9 @@ async def test_options_flow_changes_resolution_without_requests(
 async def test_invalid_stored_values_fail_setup_cleanly(
     hass: HomeAssistant,
     overrides: dict[str, str],
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     entry = await _setup(hass, _entry(**overrides))
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert "Traceback" not in caplog.text
+    assert entry.reason is not None
+    assert "Invalid stored settings" in entry.reason

@@ -31,7 +31,5 @@ LEGACY_OUTPUT_RESOLUTION = OutputResolution.QUARTER_HOURLY.value
 
 def output_resolution(data: Mapping[str, Any], options: Mapping[str, Any]) -> str:
     """Chosen Output Resolution: the options win over the entry data."""
-    return options.get(
-        CONF_OUTPUT_RESOLUTION,
-        data.get(CONF_OUTPUT_RESOLUTION, LEGACY_OUTPUT_RESOLUTION),
-    )
+    stored = data.get(CONF_OUTPUT_RESOLUTION, LEGACY_OUTPUT_RESOLUTION)
+    return str(options.get(CONF_OUTPUT_RESOLUTION, stored))

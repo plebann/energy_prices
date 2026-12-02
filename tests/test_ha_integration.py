@@ -12,7 +12,7 @@ import aiohttp
 import pytest
 import voluptuous as vol
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
@@ -436,7 +436,7 @@ async def test_is_forecast_follows_the_current_interval_across_a_boundary(
 
 
 def test_long_series_attributes_stay_out_of_the_recorder() -> None:
-    assert {"today", "tomorrow"} <= PriceSensor._unrecorded_attributes
+    assert {"today", "tomorrow", "later"} <= PriceSensor._unrecorded_attributes
 
 
 def test_strings_and_english_translation_are_identical() -> None:
@@ -524,7 +524,10 @@ async def test_horizon_one_has_no_later_attribute(
     [(2, ["2026-12-04"]), (3, ["2026-12-04", "2026-12-05"])],
 )
 async def test_later_lists_the_days_after_tomorrow(
-    hass: HomeAssistant, fake_provider, horizon: int, days: list[str]
+    hass: HomeAssistant,
+    fake_provider: type[HAFakeProvider],
+    horizon: int,
+    days: list[str],
 ) -> None:
     fake_provider.seed = _seed_days(1, 2, 3)
     entry = await _setup(hass, _entry(horizon=horizon))
@@ -547,7 +550,10 @@ async def test_later_lists_the_days_after_tomorrow(
     ],
 )
 async def test_later_skips_days_without_data_without_error(
-    hass: HomeAssistant, fake_provider, offsets: tuple[int, ...], days: list[str]
+    hass: HomeAssistant,
+    fake_provider: type[HAFakeProvider],
+    offsets: tuple[int, ...],
+    days: list[str],
 ) -> None:
     fake_provider.seed = _seed_days(*offsets)
     entry = await _setup(hass, _entry(horizon=3))
@@ -568,16 +574,14 @@ async def test_later_skips_a_missing_middle_day(
     assert _days_of(_state(hass, entry, "buy").attributes["later"]) == ["2026-12-05"]
 
 
-def test_later_is_kept_out_of_the_recorder() -> None:
-    from custom_components.energy_prices.sensor import PriceSensor
-
-    assert "later" in PriceSensor._unrecorded_attributes
-
-
 # --- options flow --------------------------------------------------------
 
 
-async def _options(hass: HomeAssistant, entry: MockConfigEntry, user_input=None):
+async def _options(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    user_input: Mapping[str, Any] | None = None,
+) -> ConfigFlowResult:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     if user_input is None:
@@ -695,7 +699,10 @@ async def test_options_check_a_changed_api_key(
     ],
 )
 async def test_options_report_key_check_failure_and_keep_the_entry(
-    hass: HomeAssistant, fake_provider, error: ProviderError, key: str
+    hass: HomeAssistant,
+    fake_provider: type[HAFakeProvider],
+    error: ProviderError,
+    key: str,
 ) -> None:
     entry = await _setup(hass)
     fake_provider.seed_error = error  # the checking Provider inherits the failure
@@ -816,7 +823,9 @@ async def test_reauth_with_a_bad_key_shows_an_error(
 
 
 async def test_rejected_anonymous_access_is_an_error_with_a_hint(
-    hass: HomeAssistant, fake_provider, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant,
+    fake_provider: type[HAFakeProvider],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     fake_provider.seed_error = ProviderAuthError("denied")
     entry = _entry()  # no key typed

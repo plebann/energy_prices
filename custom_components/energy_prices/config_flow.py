@@ -36,7 +36,7 @@ from .const import (
 )
 from .provider import PriceSource, ProviderAuthError, ProviderError
 from .registry import create_provider
-from .settings import entry_settings
+from .settings import entry_settings, options_from
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -173,9 +173,8 @@ class EnergyPricesConfigFlow(ConfigFlow, domain=DOMAIN):
             api_key = user_input[CONF_API_KEY]
             error = await check_api_key(self.hass, settings[CONF_PROVIDER], api_key)
             if error is None:
-                del settings[CONF_PROVIDER]
                 return self.async_update_reload_and_abort(
-                    entry, options={**settings, CONF_API_KEY: api_key}
+                    entry, options={**options_from(settings), CONF_API_KEY: api_key}
                 )
             errors["base"] = error
         return self.async_show_form(

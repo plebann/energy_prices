@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,10 +16,13 @@ def entry_settings(entry: ConfigEntry) -> dict[str, Any]:
     The options flow stores the complete settings (except the Provider id) in
     the entry options, so options replace the data they were created from.
     """
-    source = entry.options or {
-        key: value for key, value in entry.data.items() if key != CONF_PROVIDER
-    }
+    source = entry.options or options_from(entry.data)
     return {
         CONF_PROVIDER: entry.data.get(CONF_PROVIDER, DEFAULT_PROVIDER_ID),
         **source,
     }
+
+
+def options_from(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``settings`` as the options store them: without the Provider id."""
+    return {key: value for key, value in settings.items() if key != CONF_PROVIDER}

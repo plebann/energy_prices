@@ -510,3 +510,20 @@ async def test_stored_series_of_another_price_source_is_not_reused() -> None:
     await rig.fetcher.async_update()
 
     assert len(rig.provider.calls) == 1
+
+
+async def test_a_store_from_before_price_source_tagging_is_kept() -> None:
+    rig = rig_at(12)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+    assert rig.storage.data is not None
+    del rig.storage.data["source"]  # written by a version without the tag
+    rig.provider.calls.clear()
+
+    await rig.restart()
+    await rig.fetcher.async_update()
+
+    assert len(rig.fetcher.series) == 192
+    assert rig.provider.calls == []

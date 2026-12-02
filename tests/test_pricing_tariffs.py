@@ -157,3 +157,30 @@ def test_hourly_zone_taken_at_start_of_hour() -> None:
     assert [p.price_pln_kwh for p in result.buy] == pytest.approx(
         [0.4 * 1.23, 0.1 * 1.23]
     )
+
+
+def test_duplicate_quarter_is_rejected() -> None:
+    config = PricingConfig(distribution_rate=0.3, output_resolution=HOURLY)
+    hour = datetime(2026, 1, 15, 10, tzinfo=UTC)
+    series = quarters(hour, [1.0] * 4) + quarters(hour, [2.0])
+
+    with pytest.raises(ValueError, match="duplicate"):
+        price_series(series, config)
+
+
+def test_two_zone_rates_per_hour_on_25_hour_day() -> None:
+    config = PricingConfig(
+        distribution_rate=0.4,
+        lower_zone_distribution_rate=0.1,
+        tariff=Tariff.G12,
+        output_resolution=HOURLY,
+    )
+
+    result = price_series(day_series(date(2026, 10, 25)), config)
+
+    assert len(result.buy) == 25
+    for priced in result.buy:
+        local = priced.start.astimezone(WARSAW)
+        cheap = local.hour < 6 or local.hour >= 22 or 13 <= local.hour < 15
+        rate = 0.1 if cheap else 0.4
+        assert priced.price_pln_kwh == pytest.approx((0.4 + rate) * 1.23)

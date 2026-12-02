@@ -39,6 +39,8 @@ def tariff_zone(tariff: Tariff, start: datetime) -> TariffZone:
     """Tariff Zone of the Interval starting at `start` (aware), by Polish local time."""
     if tariff is Tariff.G11:
         return TariffZone.HIGHER
+    if start.tzinfo is None:
+        raise ValueError("start must be timezone-aware")
     local = start.astimezone(LOCAL_TZ)
     if tariff is not Tariff.G12 and (
         local.weekday() >= 5 or is_public_holiday(local.date())

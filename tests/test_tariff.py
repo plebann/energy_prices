@@ -135,3 +135,8 @@ def test_zone_follows_polish_local_time_across_dst() -> None:
     assert tariff_zone(Tariff.G12, datetime(2026, 10, 25, 1, tzinfo=UTC)) is LOW
     assert tariff_zone(Tariff.G12, datetime(2026, 10, 25, 4, tzinfo=UTC)) is LOW
     assert tariff_zone(Tariff.G12, datetime(2026, 10, 25, 5, tzinfo=UTC)) is HIGH
+
+
+def test_naive_start_is_rejected() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        tariff_zone(Tariff.G12, datetime(2026, 1, 14, 10))

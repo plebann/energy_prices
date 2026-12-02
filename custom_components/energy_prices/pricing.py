@@ -134,6 +134,8 @@ def _output_intervals(
     hours: dict[datetime, dict[datetime, Interval]] = defaultdict(dict)
     for interval in series:
         hour_start = interval.start.replace(minute=0, second=0, microsecond=0)
+        if interval.start in hours[hour_start]:
+            raise ValueError(f"duplicate Interval at {interval.start.isoformat()}")
         hours[hour_start][interval.start] = interval
     for hour_start in sorted(hours):
         quarters = [

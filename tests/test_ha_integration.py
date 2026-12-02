@@ -835,3 +835,41 @@ async def test_rejected_anonymous_access_is_an_error_with_a_hint(
     assert _reauth_flows(hass) == []  # reauth is only for a typed key
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert "enter an API key in the integration options" in caplog.text
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+async def test_reauth_rejects_a_blank_key(
+    hass: HomeAssistant, fake_provider: type[HAFakeProvider], blank: str
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = await _setup(hass, _entry(api_key="old-key"))
+    flow = _reauth_flows(hass)[0]
+
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"api_key": blank}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert entry.options == {}
+
+
+async def test_options_strip_the_api_key(
+    hass: HomeAssistant, fake_provider: type[HAFakeProvider]
+) -> None:
+    entry = await _setup(hass)
+
+    await _options(hass, entry, {**FLOW_INPUT, "api_key": " abc "})
+    await hass.async_block_till_done()
+
+    assert entry.options["api_key"] == "abc"
+    assert fake_provider.instances[-1]._config == {"api_key": "abc"}
+
+
+async def test_options_treat_a_blank_key_as_no_key(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, _entry(api_key="secret"))
+
+    await _options(hass, entry, {**FLOW_INPUT, "api_key": "   "})
+    await hass.async_block_till_done()
+
+    assert "api_key" not in entry.options

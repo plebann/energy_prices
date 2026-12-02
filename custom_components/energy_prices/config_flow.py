@@ -92,7 +92,10 @@ def _schema() -> vol.Schema:
 
 def _settings(user_input: Mapping[str, Any]) -> dict[str, Any]:
     """Drop the fields left empty and turn the horizon into an integer."""
-    settings = {k: v for k, v in user_input.items() if v not in (None, "")}
+    settings = {
+        k: v.strip() if isinstance(v, str) else v for k, v in user_input.items()
+    }
+    settings = {k: v for k, v in settings.items() if v not in (None, "")}
     settings[CONF_HORIZON] = int(settings[CONF_HORIZON])
     return settings
 
@@ -170,8 +173,12 @@ class EnergyPricesConfigFlow(ConfigFlow, domain=DOMAIN):
         settings = entry_settings(entry)
         errors: dict[str, str] = {}
         if user_input is not None:
-            api_key = user_input[CONF_API_KEY]
-            error = await check_api_key(self.hass, settings[CONF_PROVIDER], api_key)
+            api_key = user_input[CONF_API_KEY].strip()
+            error = (
+                await check_api_key(self.hass, settings[CONF_PROVIDER], api_key)
+                if api_key
+                else "invalid_auth"
+            )
             if error is None:
                 return self.async_update_reload_and_abort(
                     entry, options={**options_from(settings), CONF_API_KEY: api_key}

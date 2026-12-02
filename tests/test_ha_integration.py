@@ -62,7 +62,9 @@ class HAFakeProvider(FakeProvider):
         type(self).instances.append(self)
 
 
-def _count_fetches(provider: HAFakeProvider) -> Callable[[], int]:
+def _count_fetches(
+    provider: HAFakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[], int]:
     count = 0
     original = provider.fetch
 
@@ -71,7 +73,7 @@ def _count_fetches(provider: HAFakeProvider) -> Callable[[], int]:
         count += 1
         return await original(*args, **kwargs)
 
-    provider.fetch = counting  # type: ignore[method-assign]
+    monkeypatch.setattr(provider, "fetch", counting)
     return lambda: count
 
 
@@ -290,10 +292,12 @@ async def test_is_forecast_for_forecast_current_interval(
 
 
 async def test_state_changes_at_interval_boundary_without_requests(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entry = await _setup(hass)
-    calls = _count_fetches(HAFakeProvider.instances[0])
+    calls = _count_fetches(HAFakeProvider.instances[0], monkeypatch)
     before = _state(hass, entry, "sell").state
 
     freezer.move_to(NOON + INTERVAL_LENGTH)
@@ -354,11 +358,12 @@ async def test_auth_failure_is_logged_and_stored_series_kept(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entry = await _setup(hass)
     provider = HAFakeProvider.instances[0]
     provider.error = ProviderAuthError("denied")
-    calls = _count_fetches(provider)
+    calls = _count_fetches(provider, monkeypatch)
     # A forecast refresh of tomorrow is due six hours after the first request.
     later = NOON + timedelta(hours=7)
     freezer.move_to(later)

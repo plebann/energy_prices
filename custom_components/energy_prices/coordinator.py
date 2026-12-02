@@ -45,9 +45,9 @@ class PricesCoordinator(DataUpdateCoordinator[PricedSeries]):
     async def _async_update_data(self) -> PricedSeries:
         try:
             await self._fetcher.async_update()
-        except ProviderAuthError as error:
+        except ProviderAuthError:
             # Keep serving the stored series until it runs out.
-            _LOGGER.error(
-                "Provider %s rejected the credentials: %s", self._provider.name, error
+            _LOGGER.exception(
+                "Provider %s rejected the credentials", self._provider.name
             )
         return price_series(self._fetcher.series, self._pricing)

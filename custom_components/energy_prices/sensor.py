@@ -34,8 +34,8 @@ PRICE_DECIMALS = 5
 _INTERVAL_MINUTES = (0, 15, 30, 45)
 
 
-async def async_setup_entry(
-    hass: HomeAssistant,
+async def async_setup_entry(  # NOSONAR: Home Assistant platform signature
+    hass: HomeAssistant,  # NOSONAR: required by the platform signature
     entry: EnergyPricesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:

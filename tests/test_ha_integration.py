@@ -328,10 +328,14 @@ async def test_provider_failure_is_logged_with_provider_name(
 
 
 async def test_failure_serves_stored_series_until_it_ends(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entry = await _setup(hass)
-    HAFakeProvider.instances[0].error = ProviderNetworkError("down")
+    monkeypatch.setattr(
+        HAFakeProvider.instances[0], "error", ProviderNetworkError("down")
+    )
 
     freezer.move_to(NOON + timedelta(hours=1))
     async_fire_time_changed(hass, NOON + timedelta(hours=1, seconds=1))
@@ -362,7 +366,7 @@ async def test_auth_failure_is_logged_and_stored_series_kept(
 ) -> None:
     entry = await _setup(hass)
     provider = HAFakeProvider.instances[0]
-    provider.error = ProviderAuthError("denied")
+    monkeypatch.setattr(provider, "error", ProviderAuthError("denied"))
     calls = _count_fetches(provider, monkeypatch)
     # A forecast refresh of tomorrow is due six hours after the first request.
     later = NOON + timedelta(hours=7)

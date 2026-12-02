@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Energy Prices - G11 tariff",
-        "description": "Prices are net PLN/kWh. The pradcast API key is optional.",
+        "description": "Enter amounts as net PLN/kWh; the sensors show prices with VAT. The pradcast API key is optional.",
         "data": {
           "api_key": "pradcast API key (optional)",
           "price_source": "Price source",

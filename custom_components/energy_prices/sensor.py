@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
@@ -21,6 +22,14 @@ from .price_series import IntervalKind
 from .pricing import PricedInterval, PricedSeries
 from .provider import LOCAL_TIMEZONE
 
+
+class PriceKind(StrEnum):
+    """Which customer price a sensor shows."""
+
+    BUY = "buy"
+    SELL = "sell"
+
+
 PRICE_DECIMALS = 5
 _INTERVAL_MINUTES = (0, 15, 30, 45)
 
@@ -34,8 +43,8 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(
         [
-            PriceSensor(coordinator, entry, "buy", lambda s: s.buy),
-            PriceSensor(coordinator, entry, "sell", lambda s: s.sell),
+            PriceSensor(coordinator, entry, PriceKind.BUY, lambda s: s.buy),
+            PriceSensor(coordinator, entry, PriceKind.SELL, lambda s: s.sell),
         ]
     )
 
@@ -56,6 +65,9 @@ def _item(interval: PricedInterval) -> dict[str, Any]:
 class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
     """The price of the current Interval, with the series of today and tomorrow."""
 
+    # Two long lists per state would exceed the recorder's attribute size limit.
+    _unrecorded_attributes = frozenset({"today", "tomorrow"})
+
     _attr_has_entity_name = True
     _attr_native_unit_of_measurement = "PLN/kWh"
     _attr_suggested_display_precision = 4
@@ -64,7 +76,7 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
         self,
         coordinator: PricesCoordinator,
         entry: EnergyPricesConfigEntry,
-        kind: str,
+        kind: PriceKind,
         select: Callable[[PricedSeries], Sequence[PricedInterval]],
     ) -> None:
         super().__init__(coordinator)

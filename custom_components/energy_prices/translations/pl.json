@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Energy Prices - taryfa G11",
-        "description": "Ceny w PLN/kWh netto. Klucz API pradcast jest opcjonalny.",
+        "description": "Kwoty wpisz netto w PLN/kWh; sensory pokazują ceny z VAT. Klucz API pradcast jest opcjonalny.",
         "data": {
           "api_key": "Klucz API pradcast (opcjonalnie)",
           "price_source": "Źródło ceny",

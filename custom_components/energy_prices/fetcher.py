@@ -146,6 +146,8 @@ class PriceFetcher:
             await self._save()
             return
         except ProviderAuthError:
+            # A rejected key stays rejected: do not ask (and complain) every check.
+            self._backoff_until = now + BACKOFF_CEILING
             raise
         except ProviderError as error:
             self._failures += 1

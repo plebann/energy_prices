@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
-from datetime import timedelta
-from typing import ClassVar
+from collections.abc import Callable, Iterator, Mapping
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, ClassVar
 
+import aiohttp
 import pytest
 import voluptuous as vol
 from freezegun.api import FrozenDateTimeFactory
@@ -14,6 +16,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -50,14 +53,29 @@ class HAFakeProvider(FakeProvider):
     seed_error: ClassVar[ProviderError | None] = None
     instances: ClassVar[list[HAFakeProvider]] = []
 
-    def __init__(self, config, session) -> None:
+    def __init__(
+        self, config: Mapping[str, str], session: aiohttp.ClientSession | None
+    ) -> None:
         super().__init__(config, session)
         self.intervals = list(type(self).seed)
         self.error = type(self).seed_error
         type(self).instances.append(self)
 
 
-def _day(day, price_mwh: float, kind: IntervalKind) -> list[Interval]:
+def _count_fetches(provider: HAFakeProvider) -> Callable[[], int]:
+    count = 0
+    original = provider.fetch
+
+    async def counting(*args: Any, **kwargs: Any) -> list[Interval]:
+        nonlocal count
+        count += 1
+        return await original(*args, **kwargs)
+
+    provider.fetch = counting  # type: ignore[method-assign]
+    return lambda: count
+
+
+def _day(day: date, price_mwh: float, kind: IntervalKind) -> list[Interval]:
     start = local(day)
     count = 96
     return [
@@ -97,12 +115,14 @@ FLOW_INPUT = {
 }
 
 
-def _entry(**overrides) -> MockConfigEntry:
+def _entry(**overrides: Any) -> MockConfigEntry:
     data = {"provider": "ha_fake", **FLOW_INPUT, **overrides}
     return MockConfigEntry(domain=DOMAIN, data=data)
 
 
-async def _setup(hass: HomeAssistant, entry: MockConfigEntry | None = None):
+async def _setup(
+    hass: HomeAssistant, entry: MockConfigEntry | None = None
+) -> MockConfigEntry:
     entry = entry or _entry()
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -273,16 +293,7 @@ async def test_state_changes_at_interval_boundary_without_requests(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     entry = await _setup(hass)
-    provider = HAFakeProvider.instances[0]
-    calls = 0
-    original = provider.fetch
-
-    async def counting(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        return await original(*args, **kwargs)
-
-    provider.fetch = counting  # type: ignore[method-assign]
+    calls = _count_fetches(HAFakeProvider.instances[0])
     before = _state(hass, entry, "sell").state
 
     freezer.move_to(NOON + INTERVAL_LENGTH)
@@ -292,7 +303,7 @@ async def test_state_changes_at_interval_boundary_without_requests(
     after = _state(hass, entry, "sell").state
     assert float(after) == round(0.149 * 1.23, 5)
     assert after != before
-    assert calls == 0
+    assert calls() == 0
 
 
 async def test_provider_failure_is_logged_with_provider_name(
@@ -345,15 +356,24 @@ async def test_auth_failure_is_logged_and_stored_series_kept(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     entry = await _setup(hass)
-    HAFakeProvider.instances[0].error = ProviderAuthError("denied")
-    # Tomorrow's day is chased; force a request by moving into a later check.
-    later = local(TODAY, 18, 0)
+    provider = HAFakeProvider.instances[0]
+    provider.error = ProviderAuthError("denied")
+    calls = _count_fetches(provider)
+    # A forecast refresh of tomorrow is due six hours after the first request.
+    later = NOON + timedelta(hours=7)
     freezer.move_to(later)
     async_fire_time_changed(hass, later)
     await hass.async_block_till_done()
+    assert calls() == 1  # the rejected request really happened
 
     assert _state(hass, entry, "buy").state != "unavailable"
-    assert "Fake provider rejected the credentials" in caplog.text
+    assert caplog.text.count("Fake provider rejected the credentials") == 1
+
+    # A rejected key is not asked again (and not logged again) at the next check.
+    async_fire_time_changed(hass, later + timedelta(minutes=2))
+    await hass.async_block_till_done()
+    assert calls() == 1
+    assert caplog.text.count("Fake provider rejected the credentials") == 1
 
 
 async def test_unload_and_remove_entry(hass: HomeAssistant) -> None:
@@ -363,4 +383,41 @@ async def test_unload_and_remove_entry(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
 
+    store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+    assert await store.async_load() is not None  # the series was stored
+
     assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_load() is None
+
+
+async def test_is_forecast_follows_the_current_interval_across_a_boundary(
+    hass: HomeAssistant,
+    fake_provider: type[HAFakeProvider],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    published = _day(TODAY, 100.0, IntervalKind.PUBLISHED)[:49]  # up to 12:00
+    forecast = _day(TODAY, 100.0, IntervalKind.FORECAST)[49:]
+    fake_provider.seed = published + forecast
+    entry = await _setup(hass)
+    assert _state(hass, entry, "buy").attributes["is_forecast"] is False
+
+    freezer.move_to(NOON + INTERVAL_LENGTH)
+    async_fire_time_changed(hass, NOON + INTERVAL_LENGTH)
+    await hass.async_block_till_done()
+
+    assert _state(hass, entry, "buy").attributes["is_forecast"] is True
+
+
+def test_long_series_attributes_stay_out_of_the_recorder() -> None:
+    from custom_components.energy_prices.sensor import PriceSensor
+
+    assert {"today", "tomorrow"} <= PriceSensor._unrecorded_attributes
+
+
+def test_strings_and_english_translation_are_identical() -> None:
+    base = Path(__file__).parents[1] / "custom_components" / "energy_prices"
+    assert (base / "strings.json").read_text(encoding="utf-8") == (
+        base / "translations" / "en.json"
+    ).read_text(encoding="utf-8")

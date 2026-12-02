@@ -51,7 +51,3 @@ class PricesCoordinator(DataUpdateCoordinator[PricedSeries]):
                 "Provider %s rejected the credentials: %s", self._provider.name, error
             )
         return price_series(self._fetcher.series, self._pricing)
-
-    async def async_load(self) -> None:
-        """Restore the stored Price Series before the first refresh."""
-        await self._fetcher.async_load()

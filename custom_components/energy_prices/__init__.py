@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -34,7 +36,7 @@ PLATFORMS = [Platform.SENSOR]
 type EnergyPricesConfigEntry = ConfigEntry[PricesCoordinator]
 
 
-def _store(hass: HomeAssistant, entry: ConfigEntry) -> Store:
+def _store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
     return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
 
 
@@ -66,7 +68,7 @@ async def async_setup_entry(
         output_resolution=OutputResolution.QUARTER_HOURLY,
     )
     coordinator = PricesCoordinator(hass, entry, provider, fetcher, pricing)
-    await coordinator.async_load()
+    await fetcher.async_load()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

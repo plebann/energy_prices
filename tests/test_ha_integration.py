@@ -608,3 +608,22 @@ async def test_options_flow_changes_resolution_without_requests(
     assert entry.state is ConfigEntryState.LOADED
     assert len(_state(hass, entry, "buy").attributes["today"]) == 24
     assert HAFakeProvider.fetch_count == fetches_before
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"tariff": "G13"},
+        {"tariff": "G12"},  # two-zone tariff without a lower rate
+        {"output_resolution": "30"},
+    ],
+)
+async def test_invalid_stored_values_fail_setup_cleanly(
+    hass: HomeAssistant,
+    overrides: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    entry = await _setup(hass, _entry(**overrides))
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert "Traceback" not in caplog.text

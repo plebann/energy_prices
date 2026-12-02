@@ -17,16 +17,15 @@ from .const import (
     CONF_DISTRIBUTION_RATE,
     CONF_EXCISE,
     CONF_LOWER_ZONE_DISTRIBUTION_RATE,
-    CONF_OUTPUT_RESOLUTION,
     CONF_PRICE_CAP,
     CONF_PRICE_SOURCE,
     CONF_PROVIDER,
     CONF_SELLER_MARGIN,
     CONF_TARIFF,
     DEFAULT_HORIZON,
-    DEFAULT_OUTPUT_RESOLUTION,
     DEFAULT_PROVIDER_ID,
     DOMAIN,
+    output_resolution,
 )
 from .coordinator import PricesCoordinator
 from .fetcher import PriceFetcher
@@ -75,12 +74,7 @@ async def async_setup_entry(
             if has_two_zones(tariff)
             else None
         ),
-        output_resolution=OutputResolution(
-            entry.options.get(
-                CONF_OUTPUT_RESOLUTION,
-                data.get(CONF_OUTPUT_RESOLUTION, DEFAULT_OUTPUT_RESOLUTION),
-            )
-        ),
+        output_resolution=OutputResolution(output_resolution(data, entry.options)),
     )
     coordinator = PricesCoordinator(hass, entry, provider, fetcher, pricing)
     await fetcher.async_load()

@@ -32,6 +32,7 @@ from .const import (
     DEFAULT_OUTPUT_RESOLUTION,
     DEFAULT_PROVIDER_ID,
     DOMAIN,
+    output_resolution,
 )
 from .pricing import OutputResolution
 from .provider import PriceSource, ProviderAuthError, ProviderError
@@ -189,12 +190,7 @@ class EnergyPricesOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
-        current = self.config_entry.options.get(
-            CONF_OUTPUT_RESOLUTION,
-            self.config_entry.data.get(
-                CONF_OUTPUT_RESOLUTION, DEFAULT_OUTPUT_RESOLUTION
-            ),
-        )
+        current = output_resolution(self.config_entry.data, self.config_entry.options)
         schema = vol.Schema(
             {
                 vol.Required(

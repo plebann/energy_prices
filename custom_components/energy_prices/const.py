@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
+from .pricing import OutputResolution
+
 DOMAIN = "energy_prices"
 
 DEFAULT_PROVIDER_ID = "pradcast"
@@ -19,4 +24,12 @@ CONF_CLIP_NEGATIVE_SELL = "clip_negative_sell"
 CONF_TARIFF = "tariff"
 CONF_LOWER_ZONE_DISTRIBUTION_RATE = "lower_zone_distribution_rate"
 CONF_OUTPUT_RESOLUTION = "output_resolution"
-DEFAULT_OUTPUT_RESOLUTION = "60"
+DEFAULT_OUTPUT_RESOLUTION = OutputResolution.HOURLY.value
+
+
+def output_resolution(data: Mapping[str, Any], options: Mapping[str, Any]) -> str:
+    """Chosen Output Resolution: the options win over the entry data."""
+    return options.get(
+        CONF_OUTPUT_RESOLUTION,
+        data.get(CONF_OUTPUT_RESOLUTION, DEFAULT_OUTPUT_RESOLUTION),
+    )

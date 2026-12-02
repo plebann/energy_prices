@@ -391,9 +391,11 @@ async def test_a_zero_retry_after_still_pauses_requests() -> None:
     rig.provider.error = ProviderRateLimitError(timedelta(0))
 
     await rig.fetcher.async_update()
-    await rig.run(timedelta(seconds=30), step=timedelta(seconds=10))
-
+    await rig.run(timedelta(seconds=50), step=timedelta(seconds=10))
     assert len(rig.provider.calls) == 1
+
+    await rig.run(timedelta(seconds=20), step=timedelta(seconds=10))
+    assert len(rig.provider.calls) == 2  # the pause ended after a minute
 
 
 async def test_a_retry_that_would_end_after_the_window_waits_half_an_hour() -> None:
@@ -404,24 +406,28 @@ async def test_a_retry_that_would_end_after_the_window_waits_half_an_hour() -> N
     await rig.fetcher.async_load()
     await rig.fetcher.async_update()
 
-    await rig.run(timedelta(hours=1, minutes=10))  # 10:00 -> 11:10
+    await rig.run(timedelta(hours=1, minutes=35))  # 10:00 -> 11:35
 
     times = [when for when, _, _ in rig.provider.calls]
     assert local(TODAY, 11) in times
     assert local(TODAY, 11, 5) not in times
-    assert local(TODAY, 11, 30) not in times  # not yet, 11:10 only
+    assert local(TODAY, 11, 30) in times
 
 
-async def test_stored_moments_without_a_timezone_start_an_empty_store() -> None:
+@pytest.mark.parametrize("field", ["attempts", "last_query", "paused_until"])
+async def test_stored_moments_without_a_timezone_start_an_empty_store(
+    field: str,
+) -> None:
     rig = rig_at(8)
     rig.provider.serve_day(TODAY)
     rig.provider.serve_day(TOMORROW)
+    naive = "2026-12-02T07:00:00"
     rig.storage.data = {
         "intervals": [],
-        "attempts": {},
-        "last_query": "2026-12-02T07:00:00",
+        "attempts": {"2026-12-02": naive} if field == "attempts" else {},
+        "last_query": naive if field == "last_query" else None,
         "horizon": 1,
-        "paused_until": None,
+        "paused_until": naive if field == "paused_until" else None,
     }
 
     await rig.fetcher.async_load()

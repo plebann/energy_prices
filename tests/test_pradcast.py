@@ -357,3 +357,13 @@ async def test_days_before_today_are_not_asked_for_and_left_out() -> None:
         TODAY.isoformat(),
         None,
     ]
+
+
+@pytest.mark.parametrize("key", ["a\nb", "key\r\nX-Evil: 1", "zażółć"])
+async def test_key_that_cannot_be_a_header_is_an_auth_error(key: str) -> None:
+    harness = PradcastHarness({"api_key": key})
+
+    with pytest.raises(ProviderAuthError, match="invalid characters"):
+        await harness.provider.validate_config()
+
+    assert harness.session.requests == []

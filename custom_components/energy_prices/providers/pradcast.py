@@ -90,6 +90,8 @@ class PradcastProvider(Provider):
         key = self._config.get(CONF_API_KEY)
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         if key:
+            if not (key.isascii() and key.isprintable()):
+                raise ProviderAuthError("pradcast API key contains invalid characters")
             headers["X-API-Key"] = key
         try:
             async with self._session.get(

@@ -88,6 +88,17 @@ class PriceFetcher:
         data = await self._storage.async_load()
         if not data:
             return
+        try:
+            self._restore(data)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            _LOGGER.warning("Stored prices are unreadable; starting empty")
+            self._intervals = {}
+            self._attempts = {}
+            self._last_query = None
+            self._known_horizon = None
+            self._paused_until = None
+
+    def _restore(self, data: dict[str, Any]) -> None:
         self._intervals = {
             datetime.fromisoformat(start): Interval(
                 datetime.fromisoformat(start),
@@ -207,7 +218,9 @@ class PriceFetcher:
         if attempt is not None:
             return attempt + FORECAST_REFRESH
         if self._last_query is not None and self._known_horizon == self._horizon:
-            return self._last_query + FORECAST_REFRESH  # a day that just rolled in
+            # A day that just rolled in at midnight counts as asked at midnight.
+            midnight = _at(_local_day(now), time())
+            return max(self._last_query, midnight) + FORECAST_REFRESH
         return now  # first start or a wider horizon: fetch what is missing
 
     def _merge(self, fetched: list[Interval]) -> None:

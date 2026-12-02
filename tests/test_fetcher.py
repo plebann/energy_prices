@@ -320,3 +320,29 @@ async def test_a_published_price_is_never_overwritten_by_a_later_answer() -> Non
     tomorrow = [i for i in rig.fetcher.series if i.start >= local(TOMORROW)]
     assert [i.price_net_pln_mwh for i in tomorrow].count(400.0) == 95
     assert tomorrow[-1].kind is IntervalKind.FORECAST
+
+
+async def test_midnight_causes_no_requests_after_a_quiet_day() -> None:
+    rig = rig_at(9)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()  # the last request of the day, at 09:00
+    rig.provider.calls.clear()
+
+    await rig.run(timedelta(hours=20, minutes=59))  # until 05:59 the next day
+
+    assert rig.provider.calls == []
+
+
+async def test_unreadable_storage_is_treated_as_an_empty_store() -> None:
+    rig = rig_at(8)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    rig.storage.data = {"intervals": "garbage"}
+
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == 1
+    assert len(rig.fetcher.series) == 192

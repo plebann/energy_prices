@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, time, timedelta
 from itertools import pairwise
 
 import pytest
@@ -74,13 +74,11 @@ async def test_no_published_requests_before_publication_then_silence_after() -> 
     await rig.run(timedelta(hours=1, minutes=59))  # until 09:59, publication at 10:00
     assert len(rig.provider.calls) == 1
 
-    rig.provider.serve_day(TOMORROW)  # published from 10:20
-    rig.provider.serve_day(TOMORROW, IntervalKind.FORECAST)
-    await rig.run(timedelta(minutes=20))  # 09:59 -> 10:19
-    rig.provider.serve_day(TOMORROW)
+    await rig.run(timedelta(minutes=20))  # 09:59 -> 10:19, still only a forecast
+    rig.provider.serve_day(TOMORROW)  # published from 10:19
     await rig.run(timedelta(minutes=2))
     asked = len(rig.provider.calls)
-    assert asked >= 2  # it started asking at 10:00
+    assert asked == 6  # 08:00, then the chase at 10:00, 10:05, 10:10, 10:15, 10:20
 
     await rig.run(timedelta(hours=13))  # until 23:21
     assert len(rig.provider.calls) == asked
@@ -126,8 +124,6 @@ async def test_incomplete_day_is_retried_hourly_until_complete() -> None:
 
 
 async def test_dst_day_is_complete_only_with_its_own_interval_count() -> None:
-    from datetime import date
-
     today, dst = date(2026, 10, 24), date(2026, 10, 25)  # 25 hours: 100 Intervals
     rig = Rig(local(today, 12))
     rig.provider.serve_day(today)
@@ -145,7 +141,7 @@ async def test_dst_day_is_complete_only_with_its_own_interval_count() -> None:
     await short.fetcher.async_load()
     await short.fetcher.async_update()
     await short.run(timedelta(hours=3))
-    assert len(short.provider.calls) >= 3
+    assert len(short.provider.calls) == 4  # 12:00, then 13:00, 14:00, 15:00
 
 
 async def test_forecasts_refresh_rarely_and_give_way_to_published_prices() -> None:
@@ -162,7 +158,7 @@ async def test_forecasts_refresh_rarely_and_give_way_to_published_prices() -> No
     await rig.run(timedelta(hours=24))
 
     times = [when for when, _, _ in rig.provider.calls]
-    assert 1 <= len(times) <= 4
+    assert len(times) == 4  # 06:00, 12:00, 18:00 and the day rolled in at 00:00
     assert all(b - a >= timedelta(hours=5, minutes=59) for a, b in pairwise(times))
 
     rig.provider.serve_day(day2)  # published at last
@@ -211,8 +207,7 @@ async def test_network_errors_back_off_and_the_store_keeps_serving() -> None:
             rig.provider.calls, rig.provider.calls[1:], strict=False
         )
     ]
-    assert gaps == sorted(gaps)  # each wait is at least as long as the last
-    assert len(set(gaps)) == len(gaps)  # and it grows
+    assert gaps == [timedelta(minutes=m) for m in (1, 2, 4, 8)]
 
 
 async def test_auth_errors_reach_the_caller() -> None:
@@ -340,6 +335,94 @@ async def test_unreadable_storage_is_treated_as_an_empty_store() -> None:
     rig.provider.serve_day(TODAY)
     rig.provider.serve_day(TOMORROW)
     rig.storage.data = {"intervals": "garbage"}
+
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == 1
+    assert len(rig.fetcher.series) == 192
+
+
+async def test_backoff_stops_growing_at_a_ceiling_and_starts_over_after_success() -> (
+    None
+):
+    rig = rig_at(12)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW, count=95)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+    rig.provider.error = ProviderNetworkError("down")
+    await rig.run(timedelta(hours=5))
+    gaps = [b - a for (a, _, _), (b, _, _) in pairwise(rig.provider.calls)]
+    assert gaps[-3:] == [timedelta(minutes=30)] * 3  # the ceiling
+
+    rig.provider.error = None
+    await rig.run(timedelta(minutes=30))  # one success, then hourly again
+    rig.provider.calls.clear()
+    rig.provider.error = ProviderNetworkError("down again")
+    await rig.run(timedelta(hours=2))
+
+    gaps = [b - a for (a, _, _), (b, _, _) in pairwise(rig.provider.calls)]
+    assert gaps[:2] == [timedelta(minutes=1), timedelta(minutes=2)]
+
+
+async def test_a_rate_limit_pause_survives_a_restart() -> None:
+    rig = rig_at(8)
+    await rig.fetcher.async_load()
+    rig.provider.error = ProviderRateLimitError(timedelta(minutes=30))
+    await rig.fetcher.async_update()
+    rig.provider.error = None
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    rig.provider.calls.clear()
+
+    await rig.run(timedelta(minutes=10))
+    await rig.restart()
+    await rig.run(timedelta(minutes=10))
+    assert rig.provider.calls == []
+
+    await rig.run(timedelta(minutes=11))
+    assert len(rig.provider.calls) == 1
+
+
+async def test_a_zero_retry_after_still_pauses_requests() -> None:
+    rig = rig_at(8)
+    await rig.fetcher.async_load()
+    rig.provider.error = ProviderRateLimitError(timedelta(0))
+
+    await rig.fetcher.async_update()
+    await rig.run(timedelta(seconds=30), step=timedelta(seconds=10))
+
+    assert len(rig.provider.calls) == 1
+
+
+async def test_a_retry_that_would_end_after_the_window_waits_half_an_hour() -> None:
+    rig = rig_at(10)
+    rig.provider.window_end = time(11, 3)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW, IntervalKind.FORECAST)
+    await rig.fetcher.async_load()
+    await rig.fetcher.async_update()
+
+    await rig.run(timedelta(hours=1, minutes=10))  # 10:00 -> 11:10
+
+    times = [when for when, _, _ in rig.provider.calls]
+    assert local(TODAY, 11) in times
+    assert local(TODAY, 11, 5) not in times
+    assert local(TODAY, 11, 30) not in times  # not yet, 11:10 only
+
+
+async def test_stored_moments_without_a_timezone_start_an_empty_store() -> None:
+    rig = rig_at(8)
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    rig.storage.data = {
+        "intervals": [],
+        "attempts": {},
+        "last_query": "2026-12-02T07:00:00",
+        "horizon": 1,
+        "paused_until": None,
+    }
 
     await rig.fetcher.async_load()
     await rig.fetcher.async_update()

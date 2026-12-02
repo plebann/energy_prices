@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -15,7 +14,7 @@ from custom_components.energy_prices.price_series import (
 from custom_components.energy_prices.provider import (
     LOCAL_TIMEZONE,
     PriceSource,
-    ProviderError,
+    PublicationSchedule,
 )
 
 from .fake_provider import FakeProvider
@@ -60,6 +59,10 @@ class RecordingProvider(FakeProvider):
         super().__init__({}, None)
         self.clock = clock
         self.calls: list[tuple[datetime, date, date]] = []
+        self.window_end = time(11, 0)
+
+    def publication_schedule(self, source: PriceSource) -> PublicationSchedule:
+        return PublicationSchedule(time(10, 0), self.window_end)
 
     async def fetch(
         self, source: PriceSource, first_day: date, last_day: date
@@ -124,10 +127,3 @@ class Rig:
 
     def calls_between(self, start: datetime, end: datetime) -> int:
         return sum(1 for when, _, _ in self.provider.calls if start <= when < end)
-
-
-def fail_with(rig: Rig, error: ProviderError | None) -> None:
-    rig.provider.error = error
-
-
-Setup = Callable[[Rig], None]

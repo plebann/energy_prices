@@ -51,8 +51,15 @@ def _at(day: date, wall_clock: time) -> datetime:
     return datetime.combine(day, wall_clock, tzinfo=LOCAL_TIMEZONE).astimezone(UTC)
 
 
+def _aware(value: str) -> datetime:
+    moment = datetime.fromisoformat(value)
+    if moment.tzinfo is None:
+        raise ValueError("stored moment has no timezone")
+    return moment
+
+
 def _optional_datetime(value: str | None) -> datetime | None:
-    return None if value is None else datetime.fromisoformat(value)
+    return None if value is None else _aware(value)
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -109,7 +116,7 @@ class PriceFetcher:
             for start, end, price, kind in data["intervals"]
         }
         self._attempts = {
-            date.fromisoformat(day): datetime.fromisoformat(moment)
+            date.fromisoformat(day): _aware(moment)
             for day, moment in data["attempts"].items()
         }
         self._last_query = _optional_datetime(data["last_query"])
@@ -135,7 +142,7 @@ class PriceFetcher:
         try:
             fetched = await self._provider.fetch(self._source, first_day, last_day)
         except ProviderRateLimitError as error:
-            self._paused_until = now + error.retry_after
+            self._paused_until = now + max(error.retry_after, BACKOFF_BASE)
             await self._save()
             return
         except ProviderAuthError:
@@ -211,7 +218,7 @@ class PriceFetcher:
             return now if attempt is None else attempt + INCOMPLETE_DAY_RETRY
         if attempt is None or attempt < start:
             return start
-        in_window = attempt < _at(today, schedule.window_end)
+        in_window = attempt + PUBLICATION_RETRY <= _at(today, schedule.window_end)
         return attempt + (PUBLICATION_RETRY if in_window else LATE_PUBLICATION_RETRY)
 
     def _forecast_due(self, attempt: datetime | None, now: datetime) -> datetime:

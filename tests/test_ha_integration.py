@@ -627,3 +627,23 @@ async def test_invalid_stored_values_fail_setup_cleanly(
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert entry.reason is not None
     assert "Invalid stored settings" in entry.reason
+
+
+@pytest.mark.parametrize(
+    "error", [ProviderNetworkError("down"), ProviderAuthError("denied")]
+)
+async def test_options_change_during_backoff_sends_no_request(
+    hass: HomeAssistant, fake_provider, error: ProviderError
+) -> None:
+    fake_provider.seed_error = error
+    entry = await _setup(hass, _entry(output_resolution="15"))
+    fetches_before = HAFakeProvider.fetch_count
+    assert fetches_before >= 1  # the failing request really happened
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], {"output_resolution": "60"}
+    )
+    await hass.async_block_till_done()
+
+    assert HAFakeProvider.fetch_count == fetches_before

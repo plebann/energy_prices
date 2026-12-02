@@ -2,7 +2,7 @@
 
 Integracja [Home Assistant](https://www.home-assistant.io/) (instalowana przez [HACS](https://hacs.xyz/)), która podaje bieżące ceny zakupu i sprzedaży energii elektrycznej w Polsce.
 
-> Status: projekt na etapie specyfikacji, kod jeszcze nie powstał. Specyfikacja: [issue #1](https://github.com/plebann/energy_prices/issues/1).
+> Status: szkielet pakietu HACS bez funkcji; implementacja w toku. Specyfikacja: [issue #1](https://github.com/plebann/energy_prices/issues/1).
 
 ## Funkcje
 

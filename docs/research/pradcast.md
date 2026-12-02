@@ -101,3 +101,19 @@ Testowano `GET /v2/prices` z kluczem użytkownika (klucza nie zapisano w repozyt
 - **Format**: `series[]` zawiera osobne serie `forecast` (z `horizon`, `model`, w prognozach kwantyle `p10`/`p90`) i `actual` dla tej samej daty. Okresy mają `start` jako lokalny czas `YYYY-MM-DD HH:MM` (bez strefy w polu; strefę trzeba przyjąć jako Europe/Warsaw i obsłużyć zmianę czasu). Cena w PLN/MWh.
 - **Limity**: nagłówki `x-ratelimit-limit: 500`, `x-ratelimit-remaining`, `x-ratelimit-reset` (limit dobowy 500 na klucz).
 - **403**: wcześniejszy 403 wynikał z domyślnego User-Agenta curl. Z uczciwym, własnym User-Agentem zapytanie bez klucza zwróciło 200, więc integracja musi wysyłać własny `User-Agent`. Dostęp anonimowy działa, ale dokumentacja dopuszcza jego wyłączenie.
+
+## Porównanie Fixing 1: pradcast vs tabela TGE (2026-12-02, zgłoszenie #5)
+
+Metoda: `GET /v2/prices?product=f1&resolution=15&days=1&include=actual` (bez klucza, z własnym `User-Agent`) porównane z tabelą na https://www.tge.pl/energia-elektryczna-rdn?dateShow=02-12-2026 (kolumna Fixing I "Kurs [PLN/MWh]", wiersze `_Qhh:mm`) dla doby dostawy 2026-12-03, odczyt po 14:30.
+
+Wynik:
+- **96 z 96 kwadransów identycznych** (maksymalna różnica 0,00 PLN/MWh, po zamianie przecinka dziesiętnego TGE na kropkę). Brak rozbieżności cenowych.
+- Godzinowe `resolution=60` pradcast pokrywa się z wierszami `_H01`..`_H24` TGE (np. 921,01 dla pierwszej godziny) i jest średnią czterech kwadransów (921,00, 853,15, 937,87, 972,01).
+- Różnica w etykietach, nie w cenach: TGE oznacza kwadrans **czasem końca** (`_Q00:15` to 00:00-00:15, ostatni to `_Q24:00`), pradcast podaje `start` okresu (`00:00`). Przy porównaniu i w ewentualnym parserze TGE trzeba przesunąć o jeden kwadrans.
+- Ograniczenia próby: jedna doba, tylko Fixing 1 (RCE nie porównywano z PSE). Dobę zmiany czasu (92/100 okresów) porównano tylko na fixture'ach syntetycznych, nie na żywo.
+
+Ustalenia o API, istotne dla klienta (wszystkie z odpowiedzi na żywo):
+- **Bez `include=actual` serwis zwraca wyłącznie serie `forecast`.** Dla `date=` dzisiejszej doby odpowiedź bez tego parametru ma `series: []`. Klient musi wysyłać `include=actual`, inaczej nigdy nie dostanie cen `published`.
+- Seria `actual` bez danych ma `access: granted`, brak `periods` i pole `note: "brak danych"`; to brak danych, nie błąd.
+- Dostęp anonimowy zwraca serie `actual` dla `date=` i `days=`; nieprawidłowy klucz daje HTTP 401 `{"detail":"Klucz API jest niewazny"}`, a domyślny `User-Agent` curl HTTP 403 `{"detail":"forbidden"}`. `days` powyżej 7 daje HTTP 422.
+- Ten sam dzień potrafi mieć w odpowiedzi serie `forecast` i `actual`; klient zostawia `actual`.

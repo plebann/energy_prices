@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_increment:
+        description: "Version increment type (ignored when an explicit version is given)"
+        required: false
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: "Explicit version, e.g. 1.2.3 (optional; overrides the increment)"
+        required: false
+        type: string
+
+run-name: Release (${{ inputs.version || inputs.version_increment }})
+
+# One release at a time; never cancel a running one midway through tagging.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  INTEGRATION_CODE: energy_prices
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Releases are cut only from the default branch.
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Calculate next version
+        id: version
+        env:
+          INCREMENT: ${{ inputs.version_increment }}
+          EXPLICIT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          LATEST_TAG=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+          LATEST_TAG=${LATEST_TAG:-v0.0.0}
+
+          if [ -n "$EXPLICIT" ]; then
+            VERSION=${EXPLICIT#v}
+            # No leading zeros: Bash arithmetic would read 08 as invalid octal on the next bump.
+            if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::Version must look like 1.2.3 (no leading zeros), got '$EXPLICIT'"
+              exit 1
+            fi
+          else
+            IFS='.' read -r MAJOR MINOR PATCH <<< "${LATEST_TAG#v}"
+            case "$INCREMENT" in
+              major) MAJOR=$((MAJOR+1)); MINOR=0; PATCH=0 ;;
+              minor) MINOR=$((MINOR+1)); PATCH=0 ;;
+              *) PATCH=$((PATCH+1)) ;;
+            esac
+            VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          fi
+
+          if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
+            echo "::error::Tag v${VERSION} already exists"
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "previous_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Previous: ${LATEST_TAG} -> next: v${VERSION}"
+
+      # The version lives in manifest.json only inside the release archive and the
+      # tagged source is left as is, so main never needs a bot commit.
+      - name: Set version in manifest.json (not committed)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          MANIFEST="custom_components/${INTEGRATION_CODE}/manifest.json"
+          jq --arg v "$VERSION" '.version = $v' "$MANIFEST" > "$RUNNER_TEMP/manifest.json"
+          mv "$RUNNER_TEMP/manifest.json" "$MANIFEST"
+
+      - name: Create release archive
+        run: |
+          set -euo pipefail
+          cd "custom_components/${INTEGRATION_CODE}"
+          zip -r "${GITHUB_WORKSPACE}/${INTEGRATION_CODE}.zip" . -x "__pycache__/*" "**/__pycache__/*"
+
+      # Tag points at the commit the workflow ran on; the manifest edit above stays local.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          ARGS=(--target "$GITHUB_SHA" --title "$VERSION")
+          if [ "$PREVIOUS_TAG" = "v0.0.0" ]; then
+            ARGS+=(--generate-notes)
+          else
+            ARGS+=(--generate-notes --notes-start-tag "$PREVIOUS_TAG")
+          fi
+          gh release create "$TAG" "${INTEGRATION_CODE}.zip" "${ARGS[@]}"

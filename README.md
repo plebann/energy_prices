@@ -60,7 +60,7 @@ Dodatek 23% dla prosumenta, bez VAT, marży i akcyzy. Opcjonalna flaga obcina ce
 | Źródło ceny | RCE albo TGE Fixing 1 |
 | Rozdzielczość | godzinowa (domyślnie) albo 15-minutowa; godzina to średnia czterech kwadransów wskaźnika, a wzory (limit, marża, akcyza, dystrybucja) liczone są na tej średniej |
 | Horyzont planowania | 1 do 3 dni do przodu (D+1 do D+3), domyślnie 1 |
-| Taryfa | G11, G12, G12w lub G12e |
+| Taryfa | G11, G12, G12w lub G12e; można ją zmienić w opcjach integracji (kolejny krok pyta wtedy o jedną lub dwie ceny dystrybucji) |
 | Dystrybucja | jedna lub dwie wartości netto (PLN/kWh), zależnie od taryfy |
 | Marża sprzedawcy | netto, PLN/kWh |
 | Akcyza | netto, PLN/kWh (domyślnie 0,005) |

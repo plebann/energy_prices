@@ -45,6 +45,13 @@
   "options": {
     "step": {
       "init": {
+        "title": "Energy Prices - taryfa",
+        "description": "Wybierz taryfę dystrybucyjną PGE. Taryfy dwustrefowe (G12, G12w, G12e) wymagają dwóch cen dystrybucji.",
+        "data": {
+          "tariff": "Taryfa"
+        }
+      },
+      "details": {
         "title": "Energy Prices - opcje",
         "description": "Kwoty wpisz netto w PLN/kWh; sensory pokazują ceny z VAT. Bez klucza API integracja korzysta z dostępu anonimowego, który pradcast może ograniczyć lub wyłączyć: gdy ceny przestaną napływać, wpisz klucz.",
         "data": {

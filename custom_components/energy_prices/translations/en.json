@@ -45,6 +45,13 @@
   "options": {
     "step": {
       "init": {
+        "title": "Energy Prices - tariff",
+        "description": "Choose your PGE distribution tariff. Two-zone tariffs (G12, G12w, G12e) ask for two distribution rates.",
+        "data": {
+          "tariff": "Tariff"
+        }
+      },
+      "details": {
         "title": "Energy Prices - options",
         "description": "Enter amounts as net PLN/kWh; the sensors show prices with VAT. Without an API key the integration uses anonymous access, which pradcast may limit or switch off: if prices stop arriving, enter a key.",
         "data": {

@@ -595,9 +595,22 @@ async def _options(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     user_input: Mapping[str, Any] | None = None,
+    tariff: str | None = None,
 ) -> ConfigFlowResult:
+    """Walk the tariff step (keeping the current tariff unless `tariff` is given)
+    and return the details form, or the result of submitting `user_input` there."""
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "tariff": tariff
+            or entry.options.get("tariff", entry.data.get("tariff", "G11"))
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "details"
     if user_input is None:
         return result
     return await hass.config_entries.options.async_configure(
@@ -1062,11 +1075,7 @@ async def test_options_flow_changes_resolution_without_requests(
     assert len(_state(hass, entry, "buy").attributes["today"]) == 96
     fetches_before = len(HAFakeProvider.fetch_calls)
 
-    form = await hass.config_entries.options.async_init(entry.entry_id)
-    assert form["type"] is FlowResultType.FORM
-    result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {**FLOW_INPUT, "output_resolution": "60"}
-    )
+    result = await _options(hass, entry, {**FLOW_INPUT, "output_resolution": "60"})
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -1105,10 +1114,7 @@ async def test_options_change_during_backoff_sends_no_request(
     fetches_before = len(HAFakeProvider.fetch_calls)
     assert fetches_before >= 1  # the failing request really happened
 
-    form = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        form["flow_id"], {**FLOW_INPUT, "output_resolution": "60"}
-    )
+    await _options(hass, entry, {**FLOW_INPUT, "output_resolution": "60"})
     await hass.async_block_till_done()
 
     assert len(HAFakeProvider.fetch_calls) == fetches_before
@@ -1183,13 +1189,15 @@ async def test_zone_sensor_is_not_created_for_g11(hass: HomeAssistant) -> None:
 
 
 async def test_zone_sensor_changes_state_on_the_zone_boundary_without_requests(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
 
     await _advance_to(hass, freezer, local(TODAY, 21, 59))
     assert _zone_state(hass, entry).state == "high"
-    HAFakeProvider.fetch_calls = []
+    monkeypatch.setattr(HAFakeProvider, "fetch_calls", [])
 
     await _advance_to(hass, freezer, local(TODAY, 22))
     state = _zone_state(hass, entry)
@@ -1257,20 +1265,72 @@ async def test_zone_sensor_appears_and_disappears_with_the_tariff(
     entry = await _setup(hass)
     assert _zone_entity_id(hass, entry) is None
 
-    hass.config_entries.async_update_entry(
-        entry,
-        options={**FLOW_INPUT, **TWO_ZONE, "tariff": "G12"},
-    )
-    await hass.config_entries.async_reload(entry.entry_id)
+    await _options(hass, entry, {**FLOW_INPUT, **TWO_ZONE}, tariff="G12")
     await hass.async_block_till_done()
     assert _zone_state(hass, entry).state == "high"
 
-    hass.config_entries.async_update_entry(
-        entry, options={**FLOW_INPUT, "tariff": "G11"}
-    )
-    await hass.config_entries.async_reload(entry.entry_id)
+    await _options(hass, entry, FLOW_INPUT, tariff="G11")
     await hass.async_block_till_done()
     assert _zone_entity_id(hass, entry) is None
+
+
+async def test_options_start_with_the_current_tariff(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, _entry(tariff="G12w", **TWO_ZONE))
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert result["step_id"] == "init"
+    assert _field_names(result) == {"tariff"}
+    key = next(iter(result["data_schema"].schema))
+    assert key.description is not None
+    assert key.description["suggested_value"] == "G12w"
+    hass.config_entries.options.async_abort(result["flow_id"])
+
+
+async def test_options_switch_to_a_two_zone_tariff_asks_for_both_rates(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass)
+
+    form = await _options(hass, entry, tariff="G12e")
+    assert "low_zone_distribution_rate" in _field_names(form)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(form["flow_id"], FLOW_INPUT)
+    hass.config_entries.options.async_abort(form["flow_id"])
+
+
+async def test_options_switch_to_g11_drops_the_low_zone_rate(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+
+    form = await _options(hass, entry, tariff="G11")
+    assert "low_zone_distribution_rate" not in _field_names(form)
+    await hass.config_entries.options.async_configure(form["flow_id"], FLOW_INPUT)
+    await hass.async_block_till_done()
+
+    assert entry.options["tariff"] == "G11"
+    assert "low_zone_distribution_rate" not in entry.options
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_options_tariff_change_reprices_with_the_new_tariff(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(output_resolution="60"))
+
+    await _options(
+        hass,
+        entry,
+        {**FLOW_INPUT, **TWO_ZONE, "output_resolution": "60"},
+        tariff="G12",
+    )
+    await hass.async_block_till_done()
+
+    # 12:00 on a December day is G12's high zone, priced with the high rate
+    assert float(_state(hass, entry, "buy").state) == round(
+        (0.1495 + 0.1 + 0.005 + 0.3) * 1.23, 5
+    )
 
 
 async def test_zone_sensor_stops_its_timer_when_the_entry_unloads(

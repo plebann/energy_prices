@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import date, time, timedelta
 from itertools import pairwise
 
@@ -13,6 +14,7 @@ from custom_components.energy_prices.provider import (
     LOCAL_TIMEZONE,
     PriceSource,
     ProviderAuthError,
+    ProviderError,
     ProviderNetworkError,
     ProviderRateLimitError,
 )
@@ -548,3 +550,101 @@ async def test_changing_the_price_source_keeps_the_request_pause() -> None:
 
     await rig.run(timedelta(minutes=31))
     assert len(rig.provider.calls) == 1
+
+
+async def _rejected_rig(error: ProviderError) -> Rig:
+    rig = rig_at(8)
+    rig.credential = "old-key"
+    rig.fetcher = rig.build()
+    await rig.fetcher.async_load()
+    rig.provider.error = error
+    with contextlib.suppress(ProviderAuthError):
+        await rig.fetcher.async_update()
+    return rig
+
+
+async def test_a_changed_key_ends_the_backoff_of_the_rejected_one() -> None:
+    rig = await _rejected_rig(ProviderAuthError("bad key"))
+    rig.provider.error = None
+    rig.provider.serve_day(TODAY)
+    rig.provider.serve_day(TOMORROW)
+    calls = len(rig.provider.calls)
+
+    rig.credential = "new-key"
+    await rig.restart()
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls + 1
+
+
+async def test_the_same_key_stays_backed_off_after_a_restart() -> None:
+    rig = await _rejected_rig(ProviderAuthError("bad key"))
+    calls = len(rig.provider.calls)
+
+    await rig.restart()
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls
+
+
+async def test_a_changed_key_does_not_end_a_backoff_of_another_failure() -> None:
+    rig = await _rejected_rig(ProviderNetworkError("down"))
+    calls = len(rig.provider.calls)
+
+    rig.credential = "new-key"
+    await rig.restart()
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls
+
+
+async def test_a_changed_key_does_not_end_a_retry_after_pause() -> None:
+    rig = rig_at(8)
+    rig.credential = "old-key"
+    rig.fetcher = rig.build()
+    await rig.fetcher.async_load()
+    rig.provider.error = ProviderRateLimitError(timedelta(hours=1))
+    await rig.fetcher.async_update()
+    calls = len(rig.provider.calls)
+
+    rig.credential = "new-key"
+    await rig.restart()
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls
+
+
+async def test_a_dropped_auth_backoff_also_forgets_earlier_failures() -> None:
+    rig = rig_at(8)
+    rig.credential = "old-key"
+    rig.fetcher = rig.build()
+    await rig.fetcher.async_load()
+    for _ in range(3):  # network failures grow the failure counter
+        rig.provider.error = ProviderNetworkError("down")
+        await rig.fetcher.async_update()
+        rig.clock.advance(timedelta(minutes=30))
+    rig.provider.error = ProviderAuthError("bad key")
+    with contextlib.suppress(ProviderAuthError):
+        await rig.fetcher.async_update()
+
+    rig.credential = "new-key"
+    await rig.restart()
+    rig.provider.error = ProviderNetworkError("down")
+    await rig.fetcher.async_update()
+    calls = len(rig.provider.calls)
+    rig.clock.advance(timedelta(minutes=1, seconds=1))  # the first wait is one base
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls + 1
+
+
+async def test_dropping_to_anonymous_access_ends_the_backoff_of_a_key() -> None:
+    rig = await _rejected_rig(ProviderAuthError("bad key"))
+    calls = len(rig.provider.calls)
+
+    rig.credential = ""
+    await rig.restart()
+    with contextlib.suppress(ProviderAuthError):
+        await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls + 1

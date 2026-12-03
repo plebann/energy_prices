@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -19,7 +20,7 @@ from .const import (
     CONF_DISTRIBUTION_RATE,
     CONF_EXCISE,
     CONF_HORIZON,
-    CONF_LOWER_ZONE_DISTRIBUTION_RATE,
+    CONF_LOW_ZONE_DISTRIBUTION_RATE,
     CONF_OUTPUT_RESOLUTION,
     CONF_PRICE_CAP,
     CONF_PRICE_SOURCE,
@@ -47,6 +48,12 @@ def _store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
     return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
 
 
+def _credential(settings: Mapping[str, Any]) -> str:
+    """Fingerprint of the API key, so a stored backoff knows which key it is for."""
+    key = settings.get(CONF_API_KEY, "")
+    return hashlib.sha256(key.encode()).hexdigest() if key else ""
+
+
 def _pricing_config(settings: Mapping[str, Any]) -> PricingConfig:
     """Build the pricing settings; a bad stored value is a readable setup error."""
     try:
@@ -58,8 +65,8 @@ def _pricing_config(settings: Mapping[str, Any]) -> PricingConfig:
             price_cap=settings.get(CONF_PRICE_CAP),
             clip_negative_sell=settings[CONF_CLIP_NEGATIVE_SELL],
             tariff=tariff,
-            lower_zone_distribution_rate=(
-                settings.get(CONF_LOWER_ZONE_DISTRIBUTION_RATE)
+            low_zone_distribution_rate=(
+                settings.get(CONF_LOW_ZONE_DISTRIBUTION_RATE)
                 if has_two_zones(tariff)
                 else None
             ),
@@ -89,12 +96,15 @@ async def async_setup_entry(
         data.get(CONF_HORIZON, DEFAULT_HORIZON),
         _store(hass, entry),
         dt_util.utcnow,
+        credential=_credential(data),
     )
     coordinator = PricesCoordinator(
         hass, entry, provider, fetcher, pricing, key_typed=CONF_API_KEY in data
     )
     await fetcher.async_load()
-    await coordinator.async_config_entry_first_refresh()
+    # Not async_config_entry_first_refresh: a failed first refresh (a rejected key)
+    # must not stop the Tariff Zone sensor, which needs no Provider.
+    await coordinator.async_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

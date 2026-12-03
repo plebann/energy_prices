@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterator, Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -13,7 +13,7 @@ import pytest
 import voluptuous as vol
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
@@ -30,6 +30,7 @@ from custom_components.energy_prices.price_series import (
     IntervalKind,
 )
 from custom_components.energy_prices.provider import (
+    LOCAL_TIMEZONE,
     PriceSource,
     ProviderAuthError,
     ProviderError,
@@ -643,15 +644,15 @@ async def test_options_keep_the_tariff_and_both_zone_rates(
     entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
 
     form = await _options(hass, entry)
-    assert "lower_zone_distribution_rate" in _field_names(form)
+    assert "low_zone_distribution_rate" in _field_names(form)
     await hass.config_entries.options.async_configure(
         form["flow_id"],
-        {**FLOW_INPUT, **TWO_ZONE, "lower_zone_distribution_rate": 0.2},
+        {**FLOW_INPUT, **TWO_ZONE, "low_zone_distribution_rate": 0.2},
     )
     await hass.async_block_till_done()
 
     assert entry.options["tariff"] == "G12"
-    assert entry.options["lower_zone_distribution_rate"] == 0.2
+    assert entry.options["low_zone_distribution_rate"] == 0.2
     assert entry.state is ConfigEntryState.LOADED
 
 
@@ -807,15 +808,17 @@ def _reauth_flows(hass: HomeAssistant) -> list[dict[str, Any]]:
     ]
 
 
-async def test_rejected_typed_key_at_setup_starts_reauth(
+async def test_rejected_typed_key_at_setup_starts_reauth_and_loads_the_entry(
     hass: HomeAssistant, fake_provider
 ) -> None:
     fake_provider.seed_error = ProviderAuthError("denied")
-    entry = _entry(api_key="old-key")
+    entry = _entry(api_key="old-key", tariff="G12", **TWO_ZONE)
 
     await _setup(hass, entry)
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.LOADED
+    assert _state(hass, entry, "buy").state == "unavailable"
+    assert _zone_state(hass, entry).state == "high"
     assert len(_reauth_flows(hass)) == 1
 
 
@@ -882,12 +885,14 @@ async def test_rejected_anonymous_access_is_an_error_with_a_hint(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     fake_provider.seed_error = ProviderAuthError("denied")
-    entry = _entry()  # no key typed
+    entry = _entry(tariff="G12", **TWO_ZONE)  # no key typed
 
     await _setup(hass, entry)
 
+    assert entry.state is ConfigEntryState.LOADED
+    assert _state(hass, entry, "buy").state == "unavailable"
+    assert _zone_state(hass, entry).state == "high"
     assert _reauth_flows(hass) == []  # reauth is only for a typed key
-    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert "enter an API key in the integration options" in caplog.text
 
 
@@ -931,7 +936,7 @@ async def test_options_treat_a_blank_key_as_no_key(hass: HomeAssistant) -> None:
 
 # --- tariffs and output resolution ----------------------------------------
 
-TWO_ZONE = {"lower_zone_distribution_rate": 0.1}
+TWO_ZONE = {"low_zone_distribution_rate": 0.1}
 
 
 async def test_flow_g11_asks_for_one_distribution_rate(hass: HomeAssistant) -> None:
@@ -939,7 +944,7 @@ async def test_flow_g11_asks_for_one_distribution_rate(hass: HomeAssistant) -> N
 
     names = _field_names(form)
     assert "distribution_rate" in names
-    assert "lower_zone_distribution_rate" not in names
+    assert "low_zone_distribution_rate" not in names
 
 
 @pytest.mark.parametrize("tariff", ["G12", "G12w", "G12e"])
@@ -949,7 +954,7 @@ async def test_flow_two_zone_tariffs_ask_for_two_rates(
     form = await _flow(hass, tariff=tariff)
 
     names = _field_names(form)
-    assert {"distribution_rate", "lower_zone_distribution_rate"} <= names
+    assert {"distribution_rate", "low_zone_distribution_rate"} <= names
 
 
 async def test_flow_two_zone_entry_stores_tariff_and_both_rates(
@@ -959,7 +964,7 @@ async def test_flow_two_zone_entry_stores_tariff_and_both_rates(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["tariff"] == "G12"
-    assert result["data"]["lower_zone_distribution_rate"] == 0.1
+    assert result["data"]["low_zone_distribution_rate"] == 0.1
     await hass.async_block_till_done()
 
 
@@ -1036,7 +1041,7 @@ async def test_two_zone_sensor_picks_distribution_of_the_current_zone(
 ) -> None:
     entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
 
-    # 12:00 on a December day is G12's higher zone
+    # 12:00 on a December day is G12's high zone
     assert float(_state(hass, entry, "buy").state) == round(
         (0.1495 + 0.1 + 0.005 + 0.3) * 1.23, 5
     )
@@ -1107,3 +1112,208 @@ async def test_options_change_during_backoff_sends_no_request(
     await hass.async_block_till_done()
 
     assert len(HAFakeProvider.fetch_calls) == fetches_before
+
+
+# --- Tariff Zone sensor --------------------------------------------------
+
+
+def _zone_entity_id(hass: HomeAssistant, entry: MockConfigEntry) -> str | None:
+    return er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.entry_id}_tariff_zone"
+    )
+
+
+def _zone_state(hass: HomeAssistant, entry: MockConfigEntry) -> State:
+    return _state(hass, entry, "tariff_zone")
+
+
+async def _advance_to(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, moment: datetime
+) -> None:
+    freezer.move_to(moment)
+    async_fire_time_changed(hass, moment)
+    await hass.async_block_till_done()
+
+
+async def test_zone_sensor_shows_the_current_zone_and_next_change(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+
+    state = _zone_state(hass, entry)
+
+    # 12:00 on a winter weekday: high until the midday low zone at 13:00
+    assert state.state == "high"
+    assert state.attributes["next_zone"] == "low"
+    assert (
+        state.attributes["next_change"]
+        == local(TODAY, 13).astimezone(LOCAL_TIMEZONE).isoformat()
+    )
+
+
+@pytest.mark.parametrize(
+    ("tariff", "day", "expected"),
+    [
+        ("G12", TODAY, "high"),  # Wednesday 12:00
+        ("G12w", TODAY, "high"),
+        ("G12e", TODAY, "high"),
+        ("G12", date(2026, 12, 5), "high"),  # Saturday 12:00: G12 ignores weekends
+        ("G12w", date(2026, 12, 5), "low"),
+        ("G12e", date(2026, 12, 5), "low"),
+    ],
+)
+async def test_zone_sensor_shows_the_zone_of_two_zone_tariffs(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tariff: str,
+    day: date,
+    expected: str,
+) -> None:
+    freezer.move_to(local(day, 12))
+
+    entry = await _setup(hass, _entry(tariff=tariff, **TWO_ZONE))
+
+    assert _zone_state(hass, entry).state == expected
+
+
+async def test_zone_sensor_is_not_created_for_g11(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+
+    assert _zone_entity_id(hass, entry) is None
+
+
+async def test_zone_sensor_changes_state_on_the_zone_boundary_without_requests(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
+
+    await _advance_to(hass, freezer, local(TODAY, 21, 59))
+    assert _zone_state(hass, entry).state == "high"
+    HAFakeProvider.fetch_calls = []
+
+    await _advance_to(hass, freezer, local(TODAY, 22))
+    state = _zone_state(hass, entry)
+    assert state.state == "low"
+    assert state.attributes["next_zone"] == "high"
+    assert (
+        state.attributes["next_change"]
+        == local(TOMORROW, 6).astimezone(LOCAL_TIMEZONE).isoformat()
+    )
+    assert HAFakeProvider.fetch_calls == []
+
+
+async def test_zone_sensor_ignores_the_output_resolution(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
+
+    await _advance_to(hass, freezer, local(TODAY, 13))
+
+    assert _zone_state(hass, entry).state == "low"
+
+
+async def test_zone_sensor_is_available_when_the_provider_fails(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = []
+    fake_provider.seed_error = ProviderNetworkError("down")
+
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+
+    assert _zone_state(hass, entry).state == "high"
+
+
+async def test_zone_sensor_is_available_without_stored_prices(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = []
+
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+
+    assert _state(hass, entry, "buy").state == "unavailable"
+    assert _zone_state(hass, entry).state == "high"
+
+
+async def test_zone_sensor_next_change_skips_the_weekend(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12w", **TWO_ZONE))
+
+    # Friday 2026-12-04 22:00 starts the low zone that lasts until Monday 06:00
+    await _advance_to(hass, freezer, local(date(2026, 12, 4), 22))
+
+    state = _zone_state(hass, entry)
+    assert state.state == "low"
+    assert state.attributes["next_zone"] == "high"
+    assert (
+        state.attributes["next_change"]
+        == local(date(2026, 12, 7), 6).astimezone(LOCAL_TIMEZONE).isoformat()
+    )
+
+
+async def test_zone_sensor_appears_and_disappears_with_the_tariff(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass)
+    assert _zone_entity_id(hass, entry) is None
+
+    hass.config_entries.async_update_entry(
+        entry,
+        options={**FLOW_INPUT, **TWO_ZONE, "tariff": "G12"},
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _zone_state(hass, entry).state == "high"
+
+    hass.config_entries.async_update_entry(
+        entry, options={**FLOW_INPUT, "tariff": "G11"}
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _zone_entity_id(hass, entry) is None
+
+
+async def test_zone_sensor_stops_its_timer_when_the_entry_unloads(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
+    entity_id = _zone_entity_id(hass, entry)
+    assert entity_id is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "unavailable"
+
+    await _advance_to(hass, freezer, local(TODAY, 13))
+
+    assert hass.states.get(entity_id).state == "unavailable"
+
+
+async def test_reauth_with_a_good_key_fetches_prices_without_waiting_for_backoff(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = await _setup(hass, _entry(api_key="old-key"))
+    assert _state(hass, entry, "buy").state == "unavailable"
+    flow = _reauth_flows(hass)[0]
+    fake_provider.seed_error = None  # the new key is accepted
+
+    await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"api_key": "new-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert _state(hass, entry, "buy").state != "unavailable"
+
+
+async def test_adding_a_key_after_anonymous_rejection_fetches_prices_at_once(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = await _setup(hass)
+    assert _state(hass, entry, "buy").state == "unavailable"
+    fake_provider.seed_error = None  # the key is accepted
+
+    await _options(hass, entry, {**FLOW_INPUT, "api_key": "new-key"})
+    await hass.async_block_till_done()
+
+    assert _state(hass, entry, "buy").state != "unavailable"

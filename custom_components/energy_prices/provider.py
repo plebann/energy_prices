@@ -13,13 +13,10 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 from typing import ClassVar
-from zoneinfo import ZoneInfo
 
 import aiohttp
 
-from .price_series import INTERVAL_LENGTH, Interval
-
-LOCAL_TIMEZONE = ZoneInfo("Europe/Warsaw")
+from .price_series import INTERVAL_LENGTH, LOCAL_TIMEZONE, Interval
 
 
 class PriceSource(StrEnum):

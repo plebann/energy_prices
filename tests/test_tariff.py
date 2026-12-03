@@ -6,13 +6,15 @@ import pytest
 from custom_components.energy_prices.tariff import (
     Tariff,
     TariffZone,
+    ZoneChange,
     is_public_holiday,
+    next_zone_change,
     tariff_zone,
 )
 
 WARSAW = ZoneInfo("Europe/Warsaw")
-HIGH = TariffZone.HIGHER
-LOW = TariffZone.LOWER
+HIGH = TariffZone.HIGH
+LOW = TariffZone.LOW
 
 
 def zone(tariff: Tariff, y: int, mo: int, d: int, h: int, mi: int = 0) -> TariffZone:
@@ -144,7 +146,7 @@ def test_naive_start_is_rejected() -> None:
 
 # G12e working days: pricier-zone hours per month (PGE flexible tariff table).
 _WINTER = [*range(6, 13), *range(15, 22)]
-G12E_HIGHER_HOURS = {
+G12E_HIGH_HOURS = {
     1: _WINTER,
     2: _WINTER,
     3: [*range(6, 11), *range(15, 22)],
@@ -169,13 +171,13 @@ def test_g12e_working_day_zones_per_month(month: int) -> None:
         and not is_public_holiday(date(2026, month, d))
     )
 
-    higher = [
+    high = [
         h
         for h in range(24)
         if zone(Tariff.G12E, day.year, day.month, day.day, h) is HIGH
     ]
 
-    assert higher == G12E_HIGHER_HOURS[month]
+    assert high == G12E_HIGH_HOURS[month]
 
 
 def test_g12e_month_boundaries_by_quarter() -> None:
@@ -183,3 +185,75 @@ def test_g12e_month_boundaries_by_quarter() -> None:
     assert zone(Tariff.G12E, 2026, 5, 6, 9, 0) is LOW
     assert zone(Tariff.G12E, 2026, 4, 30, 9, 45) is HIGH
     assert zone(Tariff.G12E, 2026, 5, 1, 9, 45) is LOW  # 1 May holiday
+
+
+def change(
+    tariff: Tariff, y: int, mo: int, d: int, h: int, mi: int = 0
+) -> ZoneChange | None:
+    return next_zone_change(tariff, datetime(y, mo, d, h, mi, tzinfo=WARSAW))
+
+
+def test_g11_never_changes_zone() -> None:
+    assert change(Tariff.G11, 2026, 1, 14, 10) is None
+
+
+@pytest.mark.parametrize(
+    ("tariff", "now", "at", "zone_after"),
+    [
+        # G12 winter weekday: low 13-15, high from 15
+        (Tariff.G12, (2026, 1, 14, 12, 30), (2026, 1, 14, 13), LOW),
+        (Tariff.G12, (2026, 1, 14, 13, 0), (2026, 1, 14, 15), HIGH),
+        (Tariff.G12, (2026, 1, 14, 22, 30), (2026, 1, 15, 6), HIGH),
+        # G12 ignores weekends: Saturday 2026-01-17 follows the weekday table
+        (Tariff.G12, (2026, 1, 17, 10, 0), (2026, 1, 17, 13), LOW),
+        # G12w weekend is low all day: Friday 22:00 stays low until Monday 6:00
+        (Tariff.G12W, (2026, 1, 16, 22, 0), (2026, 1, 19, 6), HIGH),
+        (Tariff.G12W, (2026, 1, 17, 10, 0), (2026, 1, 19, 6), HIGH),
+        # holiday: Wednesday 2026-01-06 (Epiphany) through Thursday 6:00
+        (Tariff.G12W, (2026, 1, 5, 22, 30), (2026, 1, 7, 6), HIGH),
+        # G12e monthly table: May working day high 6-9, 17-22
+        (Tariff.G12E, (2026, 5, 6, 8, 45), (2026, 5, 6, 9), LOW),
+        (Tariff.G12E, (2026, 4, 30, 22, 0), (2026, 5, 4, 6), HIGH),
+    ],
+)
+def test_next_zone_change(
+    tariff: Tariff,
+    now: tuple[int, ...],
+    at: tuple[int, ...],
+    zone_after: TariffZone,
+) -> None:
+    result = change(tariff, *now)
+
+    assert result is not None
+    assert result.at == datetime(*at, tzinfo=WARSAW)
+    assert result.zone is zone_after
+
+
+def test_next_zone_change_across_spring_dst_switch() -> None:
+    # 2026-03-29 02:00 -> 03:00 (Sunday); G12w low until Monday 6:00 local
+    result = change(Tariff.G12W, 2026, 3, 28, 23)
+
+    assert result is not None
+    assert result.at.astimezone(WARSAW) == datetime(2026, 3, 30, 6, tzinfo=WARSAW)
+    assert result.zone is HIGH
+
+
+def test_next_zone_change_across_autumn_dst_switch() -> None:
+    # 2026-10-25 03:00 -> 02:00 (Sunday, 25 h); G12w low until Monday 6:00 local
+    result = change(Tariff.G12W, 2026, 10, 24, 23)
+
+    assert result is not None
+    assert result.at.astimezone(WARSAW) == datetime(2026, 10, 26, 6, tzinfo=WARSAW)
+    assert result.zone is HIGH
+
+
+def test_next_zone_change_is_strictly_after_now() -> None:
+    result = change(Tariff.G12, 2026, 1, 14, 15)
+
+    assert result is not None
+    assert result.at == datetime(2026, 1, 14, 22, tzinfo=WARSAW)
+
+
+def test_next_zone_change_rejects_naive_now() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        next_zone_change(Tariff.G12, datetime(2026, 1, 14, 10))

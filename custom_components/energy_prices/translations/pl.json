@@ -14,8 +14,8 @@
         "data": {
           "api_key": "Klucz API pradcast (opcjonalnie)",
           "price_source": "Źródło ceny",
-          "distribution_rate": "Cena dystrybucji (G11 lub strefa droższa)",
-          "lower_zone_distribution_rate": "Cena dystrybucji strefy tańszej",
+          "distribution_rate": "Cena dystrybucji (G11 lub strefa wysoka)",
+          "low_zone_distribution_rate": "Cena dystrybucji strefy niskiej",
           "seller_margin": "Marża sprzedawcy",
           "excise": "Akcyza",
           "price_cap": "Limit ceny energii (opcjonalnie)",
@@ -50,8 +50,8 @@
         "data": {
           "api_key": "Klucz API pradcast (opcjonalnie)",
           "price_source": "Źródło ceny",
-          "distribution_rate": "Cena dystrybucji (G11 lub strefa droższa)",
-          "lower_zone_distribution_rate": "Cena dystrybucji strefy tańszej",
+          "distribution_rate": "Cena dystrybucji (G11 lub strefa wysoka)",
+          "low_zone_distribution_rate": "Cena dystrybucji strefy niskiej",
           "seller_margin": "Marża sprzedawcy",
           "excise": "Akcyza",
           "price_cap": "Limit ceny energii (opcjonalnie)",
@@ -90,7 +90,15 @@
   "entity": {
     "sensor": {
       "buy_price": { "name": "Cena zakupu" },
-      "sell_price": { "name": "Cena sprzedaży" }
+      "sell_price": { "name": "Cena sprzedaży" },
+      "tariff_zone": {
+        "name": "Strefa taryfy",
+        "state": { "high": "Szczytowa", "low": "Pozaszczytowa" },
+        "state_attributes": {
+          "next_change": { "name": "Następna zmiana" },
+          "next_zone": { "name": "Następna strefa", "state": { "high": "Szczytowa", "low": "Pozaszczytowa" } }
+        }
+      }
     }
   }
 }

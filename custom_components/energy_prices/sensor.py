@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -38,6 +38,7 @@ class PriceKind(StrEnum):
 
 PRICE_DECIMALS = 5
 _INTERVAL_MINUTES = (0, 15, 30, 45)
+_DAY_ATTRIBUTES = ("prices_today", "prices_tomorrow", "prices_d2", "prices_d3")
 
 
 # Home Assistant fixes this platform signature: async, with no await needed here.
@@ -80,19 +81,18 @@ def _round(price: float) -> float:
 
 
 def _item(interval: PricedInterval) -> dict[str, Any]:
+    """The `{time, price}` shape EnergyOptimizer reads from its price sensors."""
     return {
-        "start": interval.start.astimezone(LOCAL_TIMEZONE).isoformat(),
-        "end": interval.end.astimezone(LOCAL_TIMEZONE).isoformat(),
+        "time": interval.start.astimezone(LOCAL_TIMEZONE).isoformat(),
         "price": _round(interval.price_pln_kwh),
-        "forecast": interval.kind is IntervalKind.FORECAST,
     }
 
 
 class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
     """The price of the current Interval, with the series of today and tomorrow."""
 
-    # Two long lists per state would exceed the recorder's attribute size limit.
-    _unrecorded_attributes = frozenset({"today", "tomorrow", "later"})
+    # Long lists per state would exceed the recorder's attribute size limit.
+    _unrecorded_attributes = frozenset({*_DAY_ATTRIBUTES, "prices"})
 
     _attr_has_entity_name = True
     _attr_native_unit_of_measurement = "PLN/kWh"
@@ -150,27 +150,24 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         today = dt_util.utcnow().astimezone(LOCAL_TIMEZONE).date()
-        tomorrow = today + timedelta(days=1)
-        last_day = today + timedelta(days=self._horizon)
-        by_day: dict[date, list[dict[str, Any]]] = {today: [], tomorrow: []}
-        later: list[dict[str, Any]] = []
+        # One list per day D..D+horizon; D+2 and D+3 exist only for a longer horizon.
+        days = {
+            today + timedelta(days=offset): name
+            for offset, name in enumerate(_DAY_ATTRIBUTES[: self._horizon + 1])
+        }
+        by_name: dict[str, list[dict[str, Any]]] = {name: [] for name in days.values()}
         for interval in self._intervals():
-            day = interval.start.astimezone(LOCAL_TIMEZONE).date()
-            if day in by_day:
-                by_day[day].append(_item(interval))
-            elif tomorrow < day <= last_day:
-                later.append(_item(interval))
+            name = days.get(interval.start.astimezone(LOCAL_TIMEZONE).date())
+            if name is not None:
+                by_name[name].append(_item(interval))
         current = self._current()
-        attributes: dict[str, Any] = {
-            "today": by_day[today],
-            "tomorrow": by_day[tomorrow],
+        return {
+            **by_name,
+            "prices": [item for items in by_name.values() for item in items],
             "is_forecast": None
             if current is None
             else current.kind is IntervalKind.FORECAST,
         }
-        if self._horizon > 1:
-            attributes["later"] = later
-        return attributes
 
 
 class PriceCapSensor(SensorEntity):

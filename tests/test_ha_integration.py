@@ -293,24 +293,14 @@ async def test_attributes_list_today_and_empty_tomorrow(hass: HomeAssistant) -> 
     entry = await _setup(hass)
 
     attributes = _state(hass, entry, "buy").attributes
-    assert len(attributes["today"]) == 96
-    assert attributes["tomorrow"] == []
-    first = attributes["today"][0]
-    assert first["start"] == "2026-12-02T00:00:00+01:00"
-    assert first["forecast"] is False
+    assert len(attributes["prices_today"]) == 96
+    assert attributes["prices_tomorrow"] == []
+    first = attributes["prices_today"][0]
+    assert first["time"] == "2026-12-02T00:00:00+01:00"
+    assert set(first) == {"time", "price"}
     assert attributes["is_forecast"] is False
-
-
-async def test_forecast_is_marked(hass: HomeAssistant, fake_provider) -> None:
-    fake_provider.seed = _day(TODAY, 100.0, IntervalKind.PUBLISHED) + _day(
-        TOMORROW, 200.0, IntervalKind.FORECAST
-    )
-    entry = await _setup(hass)
-
-    attributes = _state(hass, entry, "sell").attributes
-    assert len(attributes["tomorrow"]) == 96
-    assert all(item["forecast"] for item in attributes["tomorrow"])
-    assert attributes["is_forecast"] is False
+    for old in ("today", "tomorrow", "later"):
+        assert old not in attributes
 
 
 async def test_is_forecast_for_forecast_current_interval(
@@ -451,7 +441,46 @@ async def test_is_forecast_follows_the_current_interval_across_a_boundary(
 
 
 def test_long_series_attributes_stay_out_of_the_recorder() -> None:
-    assert {"today", "tomorrow", "later"} <= PriceSensor._unrecorded_attributes
+    assert {
+        "prices_today",
+        "prices_tomorrow",
+        "prices_d2",
+        "prices_d3",
+        "prices",
+    } <= PriceSensor._unrecorded_attributes
+
+
+async def test_prices_attributes_use_time_and_price_points(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = _day(TODAY, 100.0, IntervalKind.PUBLISHED) + _day(
+        TOMORROW, 200.0, IntervalKind.FORECAST
+    )
+    entry = await _setup(hass)
+
+    attributes = _state(hass, entry, "buy").attributes
+    assert len(attributes["prices_today"]) == 96
+    assert len(attributes["prices_tomorrow"]) == 96
+    assert attributes["prices_today"][0]["time"] == "2026-12-02T00:00:00+01:00"
+    assert attributes["prices_tomorrow"][0]["time"] == "2026-12-03T00:00:00+01:00"
+    assert attributes["prices"] == (
+        attributes["prices_today"] + attributes["prices_tomorrow"]
+    )
+    assert "prices_d2" not in attributes
+    assert "prices_d3" not in attributes
+
+
+async def test_prices_aggregate_includes_the_longer_horizon_days(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = _seed_days(1, 2)
+    entry = await _setup(hass, _entry(horizon=2))
+
+    attributes = _state(hass, entry, "buy").attributes
+    assert len(attributes["prices_d2"]) == 96
+    assert "prices_d3" not in attributes
+    assert len(attributes["prices"]) == 3 * 96
+    assert attributes["prices"][-96:] == attributes["prices_d2"]
 
 
 def test_strings_and_english_translation_are_identical() -> None:
@@ -492,7 +521,15 @@ def _seed_days(*offsets: int) -> list[Interval]:
 
 
 def _days_of(items: list[dict[str, Any]]) -> list[str]:
-    return sorted({item["start"][:10] for item in items})
+    return sorted({item["time"][:10] for item in items})
+
+
+def _later_of(attributes: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The points of the days after tomorrow, as D+2 and D+3 lists."""
+    return [
+        *attributes.get("prices_d2", []),
+        *attributes.get("prices_d3", []),
+    ]
 
 
 async def test_flow_horizon_defaults_to_one_and_is_stored_as_integer(
@@ -522,15 +559,16 @@ async def test_flow_rejects_horizon_outside_one_to_three(
         await _flow(hass, {**FLOW_INPUT, "horizon": horizon})
 
 
-async def test_horizon_one_has_no_later_attribute(
+async def test_horizon_one_has_no_d2_or_d3_attribute(
     hass: HomeAssistant, fake_provider
 ) -> None:
     fake_provider.seed = _seed_days(1, 2, 3)
     entry = await _setup(hass)
 
     attributes = _state(hass, entry, "buy").attributes
-    assert "later" not in attributes
-    assert len(attributes["tomorrow"]) == 96
+    assert "prices_d2" not in attributes
+    assert "prices_d3" not in attributes
+    assert len(attributes["prices_tomorrow"]) == 96
     assert HAFakeProvider.fetch_calls == [(TODAY, TOMORROW)]
 
 
@@ -548,11 +586,12 @@ async def test_later_lists_the_days_after_tomorrow(
     entry = await _setup(hass, _entry(horizon=horizon))
 
     for kind in ("buy", "sell"):
-        later = _state(hass, entry, kind).attributes["later"]
+        attributes = _state(hass, entry, kind).attributes
+        later = _later_of(attributes)
         assert _days_of(later) == days
         assert len(later) == 96 * len(days)
-        assert all(item["forecast"] for item in later)
-        assert later == sorted(later, key=lambda item: item["start"])
+        assert ("prices_d3" in attributes) == (horizon == 3)
+        assert later == sorted(later, key=lambda item: item["time"])
     assert HAFakeProvider.fetch_calls == [(TODAY, TODAY + timedelta(days=horizon))]
 
 
@@ -574,7 +613,7 @@ async def test_later_skips_days_without_data_without_error(
     entry = await _setup(hass, _entry(horizon=3))
 
     assert entry.state is ConfigEntryState.LOADED
-    later = _state(hass, entry, "buy").attributes["later"]
+    later = _later_of(_state(hass, entry, "buy").attributes)
     assert _days_of(later) == days
     assert _state(hass, entry, "buy").state != "unavailable"
 
@@ -586,7 +625,8 @@ async def test_later_skips_a_missing_middle_day(
 
     entry = await _setup(hass, _entry(horizon=3))
 
-    assert _days_of(_state(hass, entry, "buy").attributes["later"]) == ["2026-12-05"]
+    later = _later_of(_state(hass, entry, "buy").attributes)
+    assert _days_of(later) == ["2026-12-05"]
 
 
 # --- options flow --------------------------------------------------------
@@ -690,7 +730,7 @@ async def test_options_change_settings_and_reload(hass: HomeAssistant) -> None:
     assert entry.data["distribution_rate"] == 0.3  # the original data stays
     after = _state(hass, entry, "buy")
     assert float(after.state) == round(before + 0.2 * 1.23, 5)
-    assert "later" in after.attributes
+    assert "prices_d2" in after.attributes
 
 
 async def test_options_can_remove_the_price_cap(hass: HomeAssistant) -> None:
@@ -715,7 +755,7 @@ async def test_options_horizon_change_fetches_only_the_missing_days(
     await hass.async_block_till_done()
 
     assert HAFakeProvider.fetch_calls == [(D2, D3)]
-    later = _state(hass, entry, "buy").attributes["later"]
+    later = _later_of(_state(hass, entry, "buy").attributes)
     assert _days_of(later) == ["2026-12-04", "2026-12-05"]
 
 
@@ -730,8 +770,9 @@ async def test_options_narrower_horizon_hides_stored_later_days(
     await hass.async_block_till_done()
 
     assert HAFakeProvider.fetch_calls == []
-    later = _state(hass, entry, "buy").attributes["later"]
-    assert _days_of(later) == ["2026-12-04"]
+    attributes = _state(hass, entry, "buy").attributes
+    assert "prices_d3" not in attributes
+    assert _days_of(_later_of(attributes)) == ["2026-12-04"]
 
 
 async def test_options_reject_horizon_outside_one_to_three(
@@ -1005,10 +1046,10 @@ async def test_hourly_resolution_gives_hourly_state_and_attributes(
     # hour 12 is the mean of quarters 48..51: 149.5 PLN/MWh
     sell = _state(hass, entry, "sell")
     assert float(sell.state) == round(0.1495 * 1.23, 5)
-    assert len(sell.attributes["today"]) == 24
-    first = sell.attributes["today"][0]
-    assert first["start"] == "2026-12-02T00:00:00+01:00"
-    assert first["end"] == "2026-12-02T01:00:00+01:00"
+    assert len(sell.attributes["prices_today"]) == 24
+    first, second = sell.attributes["prices_today"][:2]
+    assert first["time"] == "2026-12-02T00:00:00+01:00"
+    assert second["time"] == "2026-12-02T01:00:00+01:00"
 
 
 async def test_quarter_hourly_resolution_gives_quarter_attributes(
@@ -1016,7 +1057,7 @@ async def test_quarter_hourly_resolution_gives_quarter_attributes(
 ) -> None:
     entry = await _setup(hass, _entry(output_resolution="15"))
 
-    assert len(_state(hass, entry, "sell").attributes["today"]) == 96
+    assert len(_state(hass, entry, "sell").attributes["prices_today"]) == 96
 
 
 async def test_entry_without_resolution_keeps_quarter_hourly(
@@ -1025,7 +1066,7 @@ async def test_entry_without_resolution_keeps_quarter_hourly(
     entry = await _setup(hass, _entry())  # no resolution stored
 
     assert (
-        len(_state(hass, entry, "sell").attributes["today"]) == 96
+        len(_state(hass, entry, "sell").attributes["prices_today"]) == 96
     )  # entries from before #8 had no setting
 
 
@@ -1070,7 +1111,7 @@ async def test_options_flow_changes_resolution_without_requests(
     hass: HomeAssistant,
 ) -> None:
     entry = await _setup(hass, _entry(output_resolution="15"))
-    assert len(_state(hass, entry, "buy").attributes["today"]) == 96
+    assert len(_state(hass, entry, "buy").attributes["prices_today"]) == 96
     fetches_before = len(HAFakeProvider.fetch_calls)
 
     result = await _options(hass, entry, {**FLOW_INPUT, "output_resolution": "60"})
@@ -1078,7 +1119,7 @@ async def test_options_flow_changes_resolution_without_requests(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.state is ConfigEntryState.LOADED
-    assert len(_state(hass, entry, "buy").attributes["today"]) == 24
+    assert len(_state(hass, entry, "buy").attributes["prices_today"]) == 24
     assert len(HAFakeProvider.fetch_calls) == fetches_before
 
 

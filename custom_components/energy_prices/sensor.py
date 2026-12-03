@@ -7,21 +7,26 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_utc_time_change
+from homeassistant.helpers.event import (
+    async_track_point_in_utc_time,
+    async_track_utc_time_change,
+)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import EnergyPricesConfigEntry
-from .const import CONF_HORIZON, DEFAULT_HORIZON, DOMAIN
+from .const import CONF_HORIZON, CONF_TARIFF, DEFAULT_HORIZON, DOMAIN
 from .coordinator import PricesCoordinator
 from .price_series import IntervalKind
 from .pricing import PricedInterval, PricedSeries
 from .provider import LOCAL_TIMEZONE
 from .settings import entry_settings
+from .tariff import Tariff, TariffZone, has_two_zones, next_zone_change, tariff_zone
 
 
 class PriceKind(StrEnum):
@@ -35,21 +40,38 @@ PRICE_DECIMALS = 5
 _INTERVAL_MINUTES = (0, 15, 30, 45)
 
 
-# Home Assistant fixes this platform signature: async, with an unused ``hass``.
+# Home Assistant fixes this platform signature: async, with no await needed here.
 async def async_setup_entry(  # NOSONAR(S7503)
-    hass: HomeAssistant,  # NOSONAR(S1172)
+    hass: HomeAssistant,
     entry: EnergyPricesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the Buy Price and Sell Price sensors."""
+    """Add the Buy Price and Sell Price sensors, and the Tariff Zone sensor if any."""
     coordinator = entry.runtime_data
-    horizon = entry_settings(entry).get(CONF_HORIZON, DEFAULT_HORIZON)
-    async_add_entities(
-        [
-            PriceSensor(coordinator, entry, PriceKind.BUY, lambda s: s.buy, horizon),
-            PriceSensor(coordinator, entry, PriceKind.SELL, lambda s: s.sell, horizon),
-        ]
+    settings = entry_settings(entry)
+    horizon = settings.get(CONF_HORIZON, DEFAULT_HORIZON)
+    entities: list[SensorEntity] = [
+        PriceSensor(coordinator, entry, PriceKind.BUY, lambda s: s.buy, horizon),
+        PriceSensor(coordinator, entry, PriceKind.SELL, lambda s: s.sell, horizon),
+    ]
+    tariff = Tariff(settings.get(CONF_TARIFF, Tariff.G11))
+    if has_two_zones(tariff):
+        entities.append(TariffZoneSensor(entry, tariff))
+    else:
+        _remove_tariff_zone_entity(hass, entry)
+    async_add_entities(entities)
+
+
+def _remove_tariff_zone_entity(
+    hass: HomeAssistant, entry: EnergyPricesConfigEntry
+) -> None:
+    """Drop the Tariff Zone entity left over from an earlier two-zone Tariff."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, _tariff_zone_unique_id(entry)
     )
+    if entity_id is not None:
+        registry.async_remove(entity_id)
 
 
 def _round(price: float) -> float:
@@ -151,3 +173,58 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
         if self._horizon > 1:
             attributes["later"] = later
         return attributes
+
+
+def _tariff_zone_unique_id(entry: EnergyPricesConfigEntry) -> str:
+    return f"{entry.entry_id}_tariff_zone"
+
+
+class TariffZoneSensor(SensorEntity):
+    """The Tariff Zone of the current moment, from the Tariff and local time alone."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "tariff_zone"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [zone.value for zone in TariffZone]
+    _attr_should_poll = False
+
+    def __init__(self, entry: EnergyPricesConfigEntry, tariff: Tariff) -> None:
+        self._tariff = tariff
+        self._attr_unique_id = _tariff_zone_unique_id(entry)
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="Energy Prices",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Write the state at each zone boundary, without asking the Provider."""
+        await super().async_added_to_hass()
+        self._schedule_next_change()
+
+    def _schedule_next_change(self) -> None:
+        change = next_zone_change(self._tariff, dt_util.utcnow())
+        if change is None:
+            return
+        self.async_on_remove(
+            async_track_point_in_utc_time(self.hass, self._at_boundary, change.at)
+        )
+
+    @callback
+    def _at_boundary(self, _now: datetime) -> None:
+        self.async_write_ha_state()
+        self._schedule_next_change()
+
+    @property
+    def native_value(self) -> str:
+        return tariff_zone(self._tariff, dt_util.utcnow()).value
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        change = next_zone_change(self._tariff, dt_util.utcnow())
+        if change is None:
+            return {"next_change": None, "next_zone": None}
+        return {
+            "next_change": change.at.astimezone(LOCAL_TIMEZONE).isoformat(),
+            "next_zone": change.zone.value,
+        }

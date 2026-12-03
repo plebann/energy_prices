@@ -7,6 +7,7 @@ Integracja [Home Assistant](https://www.home-assistant.io/) (instalowana przez [
 ## Funkcje
 
 - Dwa sensory: **cena zakupu** i **cena sprzedaży** (PLN/kWh).
+- Dla taryf dwustrefowych (G12, G12w, G12e) trzeci sensor, **strefa taryfy** (`high` lub `low`), z atrybutami `next_change` i `next_zone`. Liczy się z samej taryfy i czasu, więc działa także przy awarii providera.
 - Atrybuty sensorów z cenami na **dziś**, **jutro** i (opcjonalnie) kolejne dni, do planowania automatyzacji. Przy każdej cenie jest oznaczenie, czy to **prognoza modelu**, czy cena opublikowana.
 - Źródło ceny wybierane w konfiguracji: **RCE** (Rynkowa Cena Energii) albo **TGE Fixing 1** (Rynek Dnia Następnego).
 - **Horyzont planowania:** D+1 (domyślnie) do D+3. Dni, dla których ceny nie są jeszcze opublikowane, są uzupełniane prognozą modelu.

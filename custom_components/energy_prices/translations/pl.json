@@ -90,7 +90,15 @@
   "entity": {
     "sensor": {
       "buy_price": { "name": "Cena zakupu" },
-      "sell_price": { "name": "Cena sprzedaży" }
+      "sell_price": { "name": "Cena sprzedaży" },
+      "tariff_zone": {
+        "name": "Strefa taryfy",
+        "state": { "high": "Szczytowa", "low": "Pozaszczytowa" },
+        "state_attributes": {
+          "next_change": { "name": "Następna zmiana" },
+          "next_zone": { "name": "Następna strefa", "state": { "high": "Szczytowa", "low": "Pozaszczytowa" } }
+        }
+      }
     }
   }
 }

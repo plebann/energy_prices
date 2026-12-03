@@ -56,7 +56,7 @@ class PricingConfig:
 
     def distribution_rate_for(self, zone: TariffZone) -> float:
         """Distribution Rate of the given Tariff Zone."""
-        if zone is TariffZone.LOWER and self.lower_zone_distribution_rate is not None:
+        if zone is TariffZone.LOW and self.lower_zone_distribution_rate is not None:
             return self.lower_zone_distribution_rate
         return self.distribution_rate
 

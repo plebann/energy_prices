@@ -8,7 +8,8 @@ Every zone boundary is on a full hour, so one zone covers a whole Output Interva
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
@@ -25,16 +26,16 @@ class Tariff(StrEnum):
 
 
 class TariffZone(StrEnum):
-    """Tariff Zone: the pricier one (the only one for G11) or the cheaper one."""
+    """Tariff Zone: the pricier one, `high` (the only one for G11), or `low`."""
 
-    HIGHER = "higher"
-    LOWER = "lower"
+    HIGH = "high"
+    LOW = "low"
 
 
 # G12e working days: hours (from, to) of the pricier zone per month (user-supplied
 # PGE flexible tariff table, see docs/research/pge-tariff-zones.md).
 _WINTER = ((6, 13), (15, 22))
-_G12E_HIGHER: dict[int, tuple[tuple[int, int], ...]] = {
+_G12E_HIGH: dict[int, tuple[tuple[int, int], ...]] = {
     1: _WINTER,
     2: _WINTER,
     3: ((6, 11), (15, 22)),
@@ -58,23 +59,57 @@ def has_two_zones(tariff: Tariff) -> bool:
 def tariff_zone(tariff: Tariff, start: datetime) -> TariffZone:
     """Tariff Zone of the Interval starting at `start` (aware), by Polish local time."""
     if tariff is Tariff.G11:
-        return TariffZone.HIGHER
+        return TariffZone.HIGH
     if start.tzinfo is None:
         raise ValueError("start must be timezone-aware")
     local = start.astimezone(LOCAL_TZ)
     if tariff is not Tariff.G12 and (
         local.weekday() >= 5 or is_public_holiday(local.date())
     ):
-        return TariffZone.LOWER
+        return TariffZone.LOW
     hour = local.hour
     if tariff is Tariff.G12E:
-        higher = any(a <= hour < b for a, b in _G12E_HIGHER[local.month])
-        return TariffZone.HIGHER if higher else TariffZone.LOWER
+        high = any(a <= hour < b for a, b in _G12E_HIGH[local.month])
+        return TariffZone.HIGH if high else TariffZone.LOW
     summer = 4 <= local.month <= 9
     midday_cheap = 15 <= hour < 17 if summer else 13 <= hour < 15
     if hour < 6 or hour >= 22 or midday_cheap:
-        return TariffZone.LOWER
-    return TariffZone.HIGHER
+        return TariffZone.LOW
+    return TariffZone.HIGH
+
+
+@dataclass(frozen=True)
+class ZoneChange:
+    """The next Tariff Zone boundary: when it is and the Tariff Zone it starts."""
+
+    at: datetime
+    zone: TariffZone
+
+
+# A two-zone Tariff changes zone every few hours; this only bounds the search.
+_MAX_SEARCH = timedelta(days=14)
+
+
+def next_zone_change(tariff: Tariff, now: datetime) -> ZoneChange | None:
+    """The first boundary after `now` (aware) where the Tariff Zone differs.
+
+    None for a Tariff with a single zone. Zone boundaries are on full hours of
+    Polish time, and its UTC offsets are whole hours, so stepping by hours in UTC
+    visits every boundary, also across the daylight saving switches.
+    """
+    if not has_two_zones(tariff):
+        return None
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    current = tariff_zone(tariff, now)
+    moment = now.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    limit = moment + _MAX_SEARCH
+    while moment < limit:
+        moment += timedelta(hours=1)
+        zone = tariff_zone(tariff, moment)
+        if zone is not current:
+            return ZoneChange(moment.astimezone(LOCAL_TZ), zone)
+    raise RuntimeError(f"{tariff} has no zone change within {_MAX_SEARCH}")
 
 
 def is_public_holiday(day: date) -> bool:

@@ -222,5 +222,5 @@ def test_rate_follows_zone_in_both_resolutions(
     assert len(result.buy) == (24 if resolution is HOURLY else 96)
     for priced in result.buy:
         expected = tariff_zone(tariff, priced.start)
-        rate = 0.4 if expected is TariffZone.HIGHER else 0.1
+        rate = 0.4 if expected is TariffZone.HIGH else 0.1
         assert priced.price_pln_kwh == pytest.approx((0.4 + rate) * 1.23)

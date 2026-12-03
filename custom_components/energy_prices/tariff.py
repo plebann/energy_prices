@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 
-from .provider import LOCAL_TIMEZONE
+from .price_series import LOCAL_TIMEZONE
 
 
 class Tariff(StrEnum):

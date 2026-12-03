@@ -127,6 +127,7 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
 
     @callback
     def _at_boundary(self, _now: datetime) -> None:
+        self._unsub_timer = None
         self.async_write_ha_state()
 
     def _intervals(self) -> Sequence[PricedInterval]:
@@ -220,6 +221,7 @@ class TariffZoneSensor(SensorEntity):
 
     @callback
     def _at_boundary(self, _now: datetime) -> None:
+        self._unsub_timer = None
         self.async_write_ha_state()
         self._schedule_next_change()
 

@@ -1271,3 +1271,18 @@ async def test_zone_sensor_appears_and_disappears_with_the_tariff(
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert _zone_entity_id(hass, entry) is None
+
+
+async def test_zone_sensor_stops_its_timer_when_the_entry_unloads(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
+    entity_id = _zone_entity_id(hass, entry)
+    assert entity_id is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "unavailable"
+
+    await _advance_to(hass, freezer, local(TODAY, 13))
+
+    assert hass.states.get(entity_id).state == "unavailable"

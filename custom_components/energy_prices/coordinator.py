@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -45,6 +46,7 @@ class PricesCoordinator(DataUpdateCoordinator[PricedSeries]):
         self._fetcher = fetcher
         self._pricing = pricing
         self._key_typed = key_typed
+        self._price_cap_enabled = True
 
     async def _async_update_data(self) -> PricedSeries:
         try:
@@ -63,4 +65,35 @@ class PricesCoordinator(DataUpdateCoordinator[PricedSeries]):
             _LOGGER.error(message)
             if not self._fetcher.series:
                 raise UpdateFailed(message) from error
-        return price_series(self._fetcher.series, self._pricing)
+        return self._priced()
+
+    def _priced(self) -> PricedSeries:
+        """Price the stored series; a disabled Price Cap is left out."""
+        pricing = (
+            self._pricing
+            if self._price_cap_enabled
+            else replace(self._pricing, price_cap=None)
+        )
+        return price_series(self._fetcher.series, pricing)
+
+    @property
+    def price_cap(self) -> float | None:
+        """The configured Price Cap value, whether or not it is in force."""
+        return self._pricing.price_cap
+
+    @property
+    def price_cap_enabled(self) -> bool:
+        """Whether the Price Cap is in force."""
+        return self._price_cap_enabled
+
+    @callback
+    def async_set_price_cap_enabled(self, enabled: bool) -> None:
+        """Turn the Price Cap on or off and reprice the stored series at once.
+
+        Asks the Provider for nothing: only the stored Price Series is repriced.
+        """
+        if enabled == self._price_cap_enabled:
+            return
+        self._price_cap_enabled = enabled
+        if self.data is not None:
+            self.async_set_updated_data(self._priced())

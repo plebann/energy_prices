@@ -39,7 +39,7 @@ from .registry import create_provider
 from .settings import entry_settings
 from .tariff import Tariff, has_two_zones
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.SWITCH]
 
 type EnergyPricesConfigEntry = ConfigEntry[PricesCoordinator]
 

@@ -10,7 +10,6 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
@@ -22,6 +21,7 @@ from homeassistant.util import dt as dt_util
 from . import EnergyPricesConfigEntry
 from .const import CONF_HORIZON, CONF_TARIFF, DEFAULT_HORIZON, DOMAIN
 from .coordinator import PricesCoordinator
+from .device import device_info
 from .price_series import IntervalKind
 from .pricing import PricedInterval, PricedSeries
 from .provider import LOCAL_TIMEZONE
@@ -46,13 +46,14 @@ async def async_setup_entry(  # NOSONAR(S7503)
     entry: EnergyPricesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the Buy Price and Sell Price sensors, and the Tariff Zone sensor if any."""
+    """Add the price sensors, the Price Cap sensor and the Tariff Zone sensor if any."""
     coordinator = entry.runtime_data
     settings = entry_settings(entry)
     horizon = settings.get(CONF_HORIZON, DEFAULT_HORIZON)
     entities: list[SensorEntity] = [
         PriceSensor(coordinator, entry, PriceKind.BUY, lambda s: s.buy, horizon),
         PriceSensor(coordinator, entry, PriceKind.SELL, lambda s: s.sell, horizon),
+        PriceCapSensor(coordinator, entry),
     ]
     tariff = Tariff(settings.get(CONF_TARIFF, Tariff.G11))
     if has_two_zones(tariff):
@@ -110,11 +111,7 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
         self._horizon = horizon
         self._attr_translation_key = f"{kind}_price"
         self._attr_unique_id = f"{entry.entry_id}_{kind}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="Energy Prices",
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = device_info(entry)
 
     async def async_added_to_hass(self) -> None:
         """Re-evaluate at every Interval boundary, without asking the Provider."""
@@ -176,6 +173,30 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
         return attributes
 
 
+class PriceCapSensor(SensorEntity):
+    """The configured Price Cap value, shown whether or not the cap is in force."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "price_cap"
+    _attr_native_unit_of_measurement = "PLN/kWh"
+    _attr_should_poll = False
+
+    def __init__(
+        self, coordinator: PricesCoordinator, entry: EnergyPricesConfigEntry
+    ) -> None:
+        self._coordinator = coordinator
+        self._attr_unique_id = f"{entry.entry_id}_price_cap"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def available(self) -> bool:
+        return self._coordinator.price_cap is not None
+
+    @property
+    def native_value(self) -> float | None:
+        return self._coordinator.price_cap
+
+
 def _tariff_zone_unique_id(entry: EnergyPricesConfigEntry) -> str:
     return f"{entry.entry_id}_tariff_zone"
 
@@ -193,11 +214,7 @@ class TariffZoneSensor(SensorEntity):
         self._tariff = tariff
         self._unsub_timer: CALLBACK_TYPE | None = None
         self._attr_unique_id = _tariff_zone_unique_id(entry)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="Energy Prices",
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = device_info(entry)
 
     async def async_added_to_hass(self) -> None:
         """Write the state at each zone boundary, without asking the Provider."""

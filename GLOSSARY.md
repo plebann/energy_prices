@@ -65,7 +65,7 @@ What a prosumer receives per kWh for energy fed to the grid in an **Interval**.
 _Avoid_: Feed-in price, export price
 
 **Price Cap**:
-An optional maximum for the energy component of the **Buy Price**.
+An optional maximum for the energy component of the **Buy Price**. It limits the price only while it is **in force**: the user can turn it on or off at any time without losing the value, and it is on until turned off.
 _Avoid_: Limit, ceiling
 
 **Seller Margin**:

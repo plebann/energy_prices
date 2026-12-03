@@ -6,6 +6,7 @@ import pytest
 from custom_components.energy_prices.tariff import (
     Tariff,
     TariffZone,
+    ZoneChange,
     is_public_holiday,
     next_zone_change,
     tariff_zone,
@@ -186,7 +187,9 @@ def test_g12e_month_boundaries_by_quarter() -> None:
     assert zone(Tariff.G12E, 2026, 5, 1, 9, 45) is LOW  # 1 May holiday
 
 
-def change(tariff: Tariff, y: int, mo: int, d: int, h: int, mi: int = 0):
+def change(
+    tariff: Tariff, y: int, mo: int, d: int, h: int, mi: int = 0
+) -> ZoneChange | None:
     return next_zone_change(tariff, datetime(y, mo, d, h, mi, tzinfo=WARSAW))
 
 
@@ -213,7 +216,12 @@ def test_g11_never_changes_zone() -> None:
         (Tariff.G12E, (2026, 4, 30, 22, 0), (2026, 5, 4, 6), HIGH),
     ],
 )
-def test_next_zone_change(tariff, now, at, zone_after) -> None:
+def test_next_zone_change(
+    tariff: Tariff,
+    now: tuple[int, ...],
+    at: tuple[int, ...],
+    zone_after: TariffZone,
+) -> None:
     result = change(tariff, *now)
 
     assert result is not None

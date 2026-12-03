@@ -11,9 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
-from zoneinfo import ZoneInfo
 
-LOCAL_TZ = ZoneInfo("Europe/Warsaw")
+from .provider import LOCAL_TIMEZONE
 
 
 class Tariff(StrEnum):
@@ -62,7 +61,7 @@ def tariff_zone(tariff: Tariff, start: datetime) -> TariffZone:
         return TariffZone.HIGH
     if start.tzinfo is None:
         raise ValueError("start must be timezone-aware")
-    local = start.astimezone(LOCAL_TZ)
+    local = start.astimezone(LOCAL_TIMEZONE)
     if tariff is not Tariff.G12 and (
         local.weekday() >= 5 or is_public_holiday(local.date())
     ):
@@ -108,7 +107,7 @@ def next_zone_change(tariff: Tariff, now: datetime) -> ZoneChange | None:
         moment += timedelta(hours=1)
         zone = tariff_zone(tariff, moment)
         if zone is not current:
-            return ZoneChange(moment.astimezone(LOCAL_TZ), zone)
+            return ZoneChange(moment.astimezone(LOCAL_TIMEZONE), zone)
     raise RuntimeError(f"{tariff} has no zone change within {_MAX_SEARCH}")
 
 

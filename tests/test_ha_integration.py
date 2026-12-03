@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterator, Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -13,7 +13,7 @@ import pytest
 import voluptuous as vol
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
@@ -1037,7 +1037,7 @@ async def test_two_zone_sensor_picks_distribution_of_the_current_zone(
 ) -> None:
     entry = await _setup(hass, _entry(tariff="G12", output_resolution="60", **TWO_ZONE))
 
-    # 12:00 on a December day is G12's higher zone
+    # 12:00 on a December day is G12's high zone
     assert float(_state(hass, entry, "buy").state) == round(
         (0.1495 + 0.1 + 0.005 + 0.3) * 1.23, 5
     )
@@ -1119,12 +1119,12 @@ def _zone_entity_id(hass: HomeAssistant, entry: MockConfigEntry) -> str | None:
     )
 
 
-def _zone_state(hass: HomeAssistant, entry: MockConfigEntry):
+def _zone_state(hass: HomeAssistant, entry: MockConfigEntry) -> State:
     return _state(hass, entry, "tariff_zone")
 
 
 async def _advance_to(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, moment
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, moment: datetime
 ) -> None:
     freezer.move_to(moment)
     async_fire_time_changed(hass, moment)
@@ -1147,13 +1147,29 @@ async def test_zone_sensor_shows_the_current_zone_and_next_change(
     )
 
 
-@pytest.mark.parametrize("tariff", ["G12", "G12w", "G12e"])
-async def test_zone_sensor_exists_for_two_zone_tariffs(
-    hass: HomeAssistant, tariff: str
+@pytest.mark.parametrize(
+    ("tariff", "day", "expected"),
+    [
+        ("G12", TODAY, "high"),  # Wednesday 12:00
+        ("G12w", TODAY, "high"),
+        ("G12e", TODAY, "high"),
+        ("G12", date(2026, 12, 5), "high"),  # Saturday 12:00: G12 ignores weekends
+        ("G12w", date(2026, 12, 5), "low"),
+        ("G12e", date(2026, 12, 5), "low"),
+    ],
+)
+async def test_zone_sensor_shows_the_zone_of_two_zone_tariffs(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tariff: str,
+    day: date,
+    expected: str,
 ) -> None:
+    freezer.move_to(local(day, 12))
+
     entry = await _setup(hass, _entry(tariff=tariff, **TWO_ZONE))
 
-    assert _zone_state(hass, entry).state in {"high", "low"}
+    assert _zone_state(hass, entry).state == expected
 
 
 async def test_zone_sensor_is_not_created_for_g11(hass: HomeAssistant) -> None:

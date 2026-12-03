@@ -33,8 +33,9 @@ class PricingConfig:
     """Pricing settings; all amounts net PLN/kWh.
 
     `distribution_rate` is the Distribution Rate of the only Tariff Zone (G11) or of
-    the pricier Tariff Zone; `lower_zone_distribution_rate` is that of the cheaper
-    Tariff Zone and is required for exactly the two-zone Tariffs.
+    the `high` Tariff Zone; `lower_zone_distribution_rate` is that of the `low`
+    Tariff Zone and is required for exactly the two-zone Tariffs. (The name predates
+    the glossary; the stored option key keeps it, so existing entries still load.)
     """
 
     distribution_rate: float

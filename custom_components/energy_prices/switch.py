@@ -5,14 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import (
+    ExtraStoredData,
+    RestoredExtraData,
+    RestoreEntity,
+)
 
 from . import EnergyPricesConfigEntry
 from .coordinator import PricesCoordinator
 from .device import device_info
+
+_ENABLED = "enabled"
 
 
 # Home Assistant fixes this platform signature: async, with an unused hass.
@@ -42,9 +47,15 @@ class PriceCapSwitch(RestoreEntity, SwitchEntity):
     async def async_added_to_hass(self) -> None:
         """Restore the last state; a switch never seen before starts on."""
         await super().async_added_to_hass()
-        last = await self.async_get_last_state()
-        if last is not None and last.state == STATE_OFF:
+        extra = await self.async_get_last_extra_data()
+        if extra is not None and extra.as_dict().get(_ENABLED) is False:
             self._coordinator.async_set_price_cap_enabled(False)
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData:
+        """Keep the on/off choice apart from availability: an unavailable switch
+        (no cap configured) must not forget that it was turned off."""
+        return RestoredExtraData({_ENABLED: self._coordinator.price_cap_enabled})
 
     @property
     def available(self) -> bool:

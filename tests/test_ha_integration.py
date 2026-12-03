@@ -1472,3 +1472,19 @@ async def test_price_cap_off_survives_a_reload(hass: HomeAssistant) -> None:
 
     assert _cap_switch(hass, entry).state == "off"
     assert float(_state(hass, entry, "buy").state) == uncapped
+
+
+async def test_price_cap_off_is_remembered_while_the_cap_is_removed(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(price_cap=0.01))
+    await _turn(hass, entry, "turn_off")
+
+    await _options(hass, entry, FLOW_INPUT)
+    await hass.async_block_till_done()
+    assert _cap_switch(hass, entry).state == "unavailable"
+
+    await _options(hass, entry, {**FLOW_INPUT, "price_cap": 0.01})
+    await hass.async_block_till_done()
+
+    assert _cap_switch(hass, entry).state == "off"

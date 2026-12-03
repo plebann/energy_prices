@@ -110,6 +110,8 @@ class PriceFetcher:
             self._last_query = None
             self._known_horizon = None
             self._paused_until = None
+            self._backoff_until = None
+            self._failures = 0
 
     def _restore_pause(self, data: dict[str, Any]) -> None:
         try:
@@ -134,6 +136,9 @@ class PriceFetcher:
         self._last_query = _optional_datetime(data["last_query"])
         self._known_horizon = data["horizon"]
         self._paused_until = _optional_datetime(data["paused_until"])
+        # Absent in data stored before the backoff was kept.
+        self._backoff_until = _optional_datetime(data.get("backoff_until"))
+        self._failures = data.get("failures", 0)
 
     async def async_update(self) -> None:
         """Ask the Provider for whatever is due; do nothing when nothing is.
@@ -160,6 +165,7 @@ class PriceFetcher:
         except ProviderAuthError:
             # A rejected key stays rejected: do not ask (and complain) every check.
             self._backoff_until = now + BACKOFF_CEILING
+            await self._save()
             raise
         except ProviderError as error:
             self._failures += 1
@@ -171,6 +177,7 @@ class PriceFetcher:
                 error,
                 wait,
             )
+            await self._save()
             return
         self._failures = 0
         self._backoff_until = None
@@ -278,5 +285,7 @@ class PriceFetcher:
                 "last_query": _iso(self._last_query),
                 "horizon": self._known_horizon,
                 "paused_until": _iso(self._paused_until),
+                "backoff_until": _iso(self._backoff_until),
+                "failures": self._failures,
             }
         )

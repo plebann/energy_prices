@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from .pricing import OutputResolution
+
 DOMAIN = "energy_prices"
 
 DEFAULT_PROVIDER_ID = "pradcast"
 DEFAULT_EXCISE = 0.005
 DEFAULT_HORIZON = 1
+DEFAULT_OUTPUT_RESOLUTION = OutputResolution.HOURLY.value
+# Entries made before the setting existed were served at 15 minutes.
+LEGACY_OUTPUT_RESOLUTION = OutputResolution.QUARTER_HOURLY.value
 
 CONF_PROVIDER = "provider"
 CONF_API_KEY = "api_key"
@@ -17,6 +22,9 @@ CONF_EXCISE = "excise"
 CONF_PRICE_CAP = "price_cap"
 CONF_CLIP_NEGATIVE_SELL = "clip_negative_sell"
 CONF_HORIZON = "horizon"
+CONF_TARIFF = "tariff"
+CONF_LOWER_ZONE_DISTRIBUTION_RATE = "lower_zone_distribution_rate"
+CONF_OUTPUT_RESOLUTION = "output_resolution"
 
 MIN_HORIZON = 1
 MAX_HORIZON = 3

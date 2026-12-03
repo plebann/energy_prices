@@ -2,17 +2,26 @@
   "config": {
     "step": {
       "user": {
-        "title": "Energy Prices - G11 tariff",
+        "title": "Energy Prices - tariff",
+        "description": "Choose your PGE distribution tariff. Two-zone tariffs (G12, G12w, G12e) ask for two distribution rates.",
+        "data": {
+          "tariff": "Tariff"
+        }
+      },
+      "details": {
+        "title": "Energy Prices - prices",
         "description": "Enter amounts as net PLN/kWh; the sensors show prices with VAT. The pradcast API key is optional.",
         "data": {
           "api_key": "pradcast API key (optional)",
           "price_source": "Price source",
-          "distribution_rate": "Distribution rate",
+          "distribution_rate": "Distribution rate (G11 or pricier zone)",
+          "lower_zone_distribution_rate": "Distribution rate of the cheaper zone",
           "seller_margin": "Seller margin",
           "excise": "Excise",
           "price_cap": "Energy price cap (optional)",
           "clip_negative_sell": "Clip negative sell prices to zero",
-          "horizon": "Planning horizon"
+          "horizon": "Planning horizon",
+          "output_resolution": "Output resolution"
         }
       },
       "reauth_confirm": {
@@ -41,12 +50,14 @@
         "data": {
           "api_key": "pradcast API key (optional)",
           "price_source": "Price source",
-          "distribution_rate": "Distribution rate",
+          "distribution_rate": "Distribution rate (G11 or pricier zone)",
+          "lower_zone_distribution_rate": "Distribution rate of the cheaper zone",
           "seller_margin": "Seller margin",
           "excise": "Excise",
           "price_cap": "Energy price cap (optional)",
           "clip_negative_sell": "Clip negative sell prices to zero",
-          "horizon": "Planning horizon"
+          "horizon": "Planning horizon",
+          "output_resolution": "Output resolution"
         }
       }
     },
@@ -67,6 +78,12 @@
         "1": "D+1 (tomorrow)",
         "2": "D+2",
         "3": "D+3"
+      }
+    },
+    "output_resolution": {
+      "options": {
+        "60": "Hourly",
+        "15": "15 minutes"
       }
     }
   },

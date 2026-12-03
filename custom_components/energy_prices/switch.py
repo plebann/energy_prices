@@ -7,18 +7,17 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import EnergyPricesConfigEntry
-from .const import DOMAIN
 from .coordinator import PricesCoordinator
+from .device import device_info
 
 
-# Home Assistant fixes this platform signature: async, with no await needed here.
+# Home Assistant fixes this platform signature: async, with an unused hass.
 async def async_setup_entry(  # NOSONAR(S7503)
-    hass: HomeAssistant,
+    hass: HomeAssistant,  # NOSONAR(S1172)
     entry: EnergyPricesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
@@ -38,11 +37,7 @@ class PriceCapSwitch(RestoreEntity, SwitchEntity):
     ) -> None:
         self._coordinator = coordinator
         self._attr_unique_id = f"{entry.entry_id}_price_cap_enabled"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="Energy Prices",
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = device_info(entry)
 
     async def async_added_to_hass(self) -> None:
         """Restore the last state; a switch never seen before starts on."""

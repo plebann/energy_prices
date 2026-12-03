@@ -10,7 +10,6 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
@@ -22,6 +21,7 @@ from homeassistant.util import dt as dt_util
 from . import EnergyPricesConfigEntry
 from .const import CONF_HORIZON, CONF_TARIFF, DEFAULT_HORIZON, DOMAIN
 from .coordinator import PricesCoordinator
+from .device import device_info
 from .price_series import IntervalKind
 from .pricing import PricedInterval, PricedSeries
 from .provider import LOCAL_TIMEZONE
@@ -111,11 +111,7 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
         self._horizon = horizon
         self._attr_translation_key = f"{kind}_price"
         self._attr_unique_id = f"{entry.entry_id}_{kind}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="Energy Prices",
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = device_info(entry)
 
     async def async_added_to_hass(self) -> None:
         """Re-evaluate at every Interval boundary, without asking the Provider."""
@@ -190,11 +186,7 @@ class PriceCapSensor(SensorEntity):
     ) -> None:
         self._coordinator = coordinator
         self._attr_unique_id = f"{entry.entry_id}_price_cap"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="Energy Prices",
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = device_info(entry)
 
     @property
     def available(self) -> bool:
@@ -222,11 +214,7 @@ class TariffZoneSensor(SensorEntity):
         self._tariff = tariff
         self._unsub_timer: CALLBACK_TYPE | None = None
         self._attr_unique_id = _tariff_zone_unique_id(entry)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="Energy Prices",
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = device_info(entry)
 
     async def async_added_to_hass(self) -> None:
         """Write the state at each zone boundary, without asking the Provider."""

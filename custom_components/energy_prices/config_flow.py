@@ -262,17 +262,34 @@ class EnergyPricesConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EnergyPricesOptionsFlow(OptionsFlowWithReload):
-    """Change every setting without removing the integration."""
+    """Change every setting, the Tariff included, without removing the integration."""
+
+    def __init__(self) -> None:
+        self._tariff = Tariff.G11
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Choose the Tariff first: it decides which rates the next form asks for."""
         current = entry_settings(self.config_entry)
-        # The Tariff is chosen once, when the entry is created; options keep it.
-        tariff = Tariff(current.get(CONF_TARIFF, Tariff.G11))
+        if user_input is not None:
+            self._tariff = Tariff(user_input[CONF_TARIFF])
+            return await self.async_step_details()
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                _tariff_schema(),
+                {CONF_TARIFF: current.get(CONF_TARIFF, Tariff.G11.value)},
+            ),
+        )
+
+    async def async_step_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        current = entry_settings(self.config_entry)
         errors: dict[str, str] = {}
         if user_input is not None:
-            settings = {**_settings(user_input), CONF_TARIFF: tariff.value}
+            settings = {**_settings(user_input), CONF_TARIFF: self._tariff.value}
             new_key = settings.get(CONF_API_KEY)
             error = None
             if new_key != current.get(CONF_API_KEY):
@@ -282,7 +299,9 @@ class EnergyPricesOptionsFlow(OptionsFlowWithReload):
             errors["base"] = error
         suggested = user_input if user_input is not None else _form_values(current)
         return self.async_show_form(
-            step_id="init",
-            data_schema=self.add_suggested_values_to_schema(_schema(tariff), suggested),
+            step_id="details",
+            data_schema=self.add_suggested_values_to_schema(
+                _schema(self._tariff), suggested
+            ),
             errors=errors,
         )

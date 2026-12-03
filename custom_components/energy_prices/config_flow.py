@@ -23,7 +23,7 @@ from .const import (
     CONF_DISTRIBUTION_RATE,
     CONF_EXCISE,
     CONF_HORIZON,
-    CONF_LOWER_ZONE_DISTRIBUTION_RATE,
+    CONF_LOW_ZONE_DISTRIBUTION_RATE,
     CONF_OUTPUT_RESOLUTION,
     CONF_PRICE_CAP,
     CONF_PRICE_SOURCE,
@@ -113,7 +113,7 @@ def _schema(tariff: Tariff) -> vol.Schema:
         vol.Required(CONF_DISTRIBUTION_RATE): _amount(),
     }
     if has_two_zones(tariff):
-        fields[vol.Required(CONF_LOWER_ZONE_DISTRIBUTION_RATE)] = _amount()
+        fields[vol.Required(CONF_LOW_ZONE_DISTRIBUTION_RATE)] = _amount()
     fields |= {
         vol.Required(CONF_SELLER_MARGIN, default=0.0): _amount(),
         vol.Required(CONF_EXCISE, default=DEFAULT_EXCISE): _amount(),

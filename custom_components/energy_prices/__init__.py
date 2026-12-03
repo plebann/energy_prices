@@ -19,7 +19,7 @@ from .const import (
     CONF_DISTRIBUTION_RATE,
     CONF_EXCISE,
     CONF_HORIZON,
-    CONF_LOWER_ZONE_DISTRIBUTION_RATE,
+    CONF_LOW_ZONE_DISTRIBUTION_RATE,
     CONF_OUTPUT_RESOLUTION,
     CONF_PRICE_CAP,
     CONF_PRICE_SOURCE,
@@ -58,8 +58,8 @@ def _pricing_config(settings: Mapping[str, Any]) -> PricingConfig:
             price_cap=settings.get(CONF_PRICE_CAP),
             clip_negative_sell=settings[CONF_CLIP_NEGATIVE_SELL],
             tariff=tariff,
-            lower_zone_distribution_rate=(
-                settings.get(CONF_LOWER_ZONE_DISTRIBUTION_RATE)
+            low_zone_distribution_rate=(
+                settings.get(CONF_LOW_ZONE_DISTRIBUTION_RATE)
                 if has_two_zones(tariff)
                 else None
             ),

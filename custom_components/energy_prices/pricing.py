@@ -33,9 +33,8 @@ class PricingConfig:
     """Pricing settings; all amounts net PLN/kWh.
 
     `distribution_rate` is the Distribution Rate of the only Tariff Zone (G11) or of
-    the `high` Tariff Zone; `lower_zone_distribution_rate` is that of the `low`
-    Tariff Zone and is required for exactly the two-zone Tariffs. (The name predates
-    the glossary; the stored option key keeps it, so existing entries still load.)
+    the `high` Tariff Zone; `low_zone_distribution_rate` is that of the `low`
+    Tariff Zone and is required for exactly the two-zone Tariffs.
     """
 
     distribution_rate: float
@@ -44,21 +43,21 @@ class PricingConfig:
     price_cap: float | None = None
     clip_negative_sell: bool = False
     tariff: Tariff = Tariff.G11
-    lower_zone_distribution_rate: float | None = None
+    low_zone_distribution_rate: float | None = None
     output_resolution: OutputResolution = OutputResolution.HOURLY
 
     def __post_init__(self) -> None:
         two_zones = has_two_zones(self.tariff)
-        if two_zones != (self.lower_zone_distribution_rate is not None):
+        if two_zones != (self.low_zone_distribution_rate is not None):
             raise ValueError(
-                "lower_zone_distribution_rate is required for two-zone Tariffs "
+                "low_zone_distribution_rate is required for two-zone Tariffs "
                 "and not allowed for G11"
             )
 
     def distribution_rate_for(self, zone: TariffZone) -> float:
         """Distribution Rate of the given Tariff Zone."""
-        if zone is TariffZone.LOW and self.lower_zone_distribution_rate is not None:
-            return self.lower_zone_distribution_rate
+        if zone is TariffZone.LOW and self.low_zone_distribution_rate is not None:
+            return self.low_zone_distribution_rate
         return self.distribution_rate
 
 

@@ -47,7 +47,7 @@ def day_series(day: date) -> list[Interval]:
 def test_two_zone_tariff_picks_rate_by_zone() -> None:
     config = PricingConfig(
         distribution_rate=0.4,
-        lower_zone_distribution_rate=0.1,
+        low_zone_distribution_rate=0.1,
         tariff=Tariff.G12,
         output_resolution=QUARTER,
     )
@@ -60,9 +60,9 @@ def test_two_zone_tariff_picks_rate_by_zone() -> None:
 
 
 def test_g11_rejects_second_rate_and_two_zone_requires_it() -> None:
-    with pytest.raises(ValueError, match="lower_zone"):
-        PricingConfig(distribution_rate=0.3, lower_zone_distribution_rate=0.1)
-    with pytest.raises(ValueError, match="lower_zone"):
+    with pytest.raises(ValueError, match="low_zone"):
+        PricingConfig(distribution_rate=0.3, low_zone_distribution_rate=0.1)
+    with pytest.raises(ValueError, match="low_zone"):
         PricingConfig(distribution_rate=0.3, tariff=Tariff.G12W)
 
 
@@ -150,7 +150,7 @@ def test_repeated_0200_hour_is_two_different_hours() -> None:
 def test_hourly_zone_taken_at_start_of_hour() -> None:
     config = PricingConfig(
         distribution_rate=0.4,
-        lower_zone_distribution_rate=0.1,
+        low_zone_distribution_rate=0.1,
         tariff=Tariff.G12,
         output_resolution=HOURLY,
     )
@@ -175,7 +175,7 @@ def test_duplicate_quarter_is_rejected() -> None:
 def test_two_zone_rates_per_hour_on_25_hour_day() -> None:
     config = PricingConfig(
         distribution_rate=0.4,
-        lower_zone_distribution_rate=0.1,
+        low_zone_distribution_rate=0.1,
         tariff=Tariff.G12,
         output_resolution=HOURLY,
     )
@@ -212,7 +212,7 @@ def test_rate_follows_zone_in_both_resolutions(
 ) -> None:
     config = PricingConfig(
         distribution_rate=0.4,
-        lower_zone_distribution_rate=0.1,
+        low_zone_distribution_rate=0.1,
         tariff=tariff,
         output_resolution=resolution,
     )

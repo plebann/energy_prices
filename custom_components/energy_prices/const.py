@@ -23,7 +23,7 @@ CONF_PRICE_CAP = "price_cap"
 CONF_CLIP_NEGATIVE_SELL = "clip_negative_sell"
 CONF_HORIZON = "horizon"
 CONF_TARIFF = "tariff"
-CONF_LOWER_ZONE_DISTRIBUTION_RATE = "lower_zone_distribution_rate"
+CONF_LOW_ZONE_DISTRIBUTION_RATE = "low_zone_distribution_rate"
 CONF_OUTPUT_RESOLUTION = "output_resolution"
 
 MIN_HORIZON = 1

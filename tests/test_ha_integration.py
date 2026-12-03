@@ -644,15 +644,15 @@ async def test_options_keep_the_tariff_and_both_zone_rates(
     entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
 
     form = await _options(hass, entry)
-    assert "lower_zone_distribution_rate" in _field_names(form)
+    assert "low_zone_distribution_rate" in _field_names(form)
     await hass.config_entries.options.async_configure(
         form["flow_id"],
-        {**FLOW_INPUT, **TWO_ZONE, "lower_zone_distribution_rate": 0.2},
+        {**FLOW_INPUT, **TWO_ZONE, "low_zone_distribution_rate": 0.2},
     )
     await hass.async_block_till_done()
 
     assert entry.options["tariff"] == "G12"
-    assert entry.options["lower_zone_distribution_rate"] == 0.2
+    assert entry.options["low_zone_distribution_rate"] == 0.2
     assert entry.state is ConfigEntryState.LOADED
 
 
@@ -932,7 +932,7 @@ async def test_options_treat_a_blank_key_as_no_key(hass: HomeAssistant) -> None:
 
 # --- tariffs and output resolution ----------------------------------------
 
-TWO_ZONE = {"lower_zone_distribution_rate": 0.1}
+TWO_ZONE = {"low_zone_distribution_rate": 0.1}
 
 
 async def test_flow_g11_asks_for_one_distribution_rate(hass: HomeAssistant) -> None:
@@ -940,7 +940,7 @@ async def test_flow_g11_asks_for_one_distribution_rate(hass: HomeAssistant) -> N
 
     names = _field_names(form)
     assert "distribution_rate" in names
-    assert "lower_zone_distribution_rate" not in names
+    assert "low_zone_distribution_rate" not in names
 
 
 @pytest.mark.parametrize("tariff", ["G12", "G12w", "G12e"])
@@ -950,7 +950,7 @@ async def test_flow_two_zone_tariffs_ask_for_two_rates(
     form = await _flow(hass, tariff=tariff)
 
     names = _field_names(form)
-    assert {"distribution_rate", "lower_zone_distribution_rate"} <= names
+    assert {"distribution_rate", "low_zone_distribution_rate"} <= names
 
 
 async def test_flow_two_zone_entry_stores_tariff_and_both_rates(
@@ -960,7 +960,7 @@ async def test_flow_two_zone_entry_stores_tariff_and_both_rates(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["tariff"] == "G12"
-    assert result["data"]["lower_zone_distribution_rate"] == 0.1
+    assert result["data"]["low_zone_distribution_rate"] == 0.1
     await hass.async_block_till_done()
 
 

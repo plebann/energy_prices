@@ -46,13 +46,14 @@ async def async_setup_entry(  # NOSONAR(S7503)
     entry: EnergyPricesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the Buy Price and Sell Price sensors, and the Tariff Zone sensor if any."""
+    """Add the price sensors, the Price Cap sensor and the Tariff Zone sensor if any."""
     coordinator = entry.runtime_data
     settings = entry_settings(entry)
     horizon = settings.get(CONF_HORIZON, DEFAULT_HORIZON)
     entities: list[SensorEntity] = [
         PriceSensor(coordinator, entry, PriceKind.BUY, lambda s: s.buy, horizon),
         PriceSensor(coordinator, entry, PriceKind.SELL, lambda s: s.sell, horizon),
+        PriceCapSensor(coordinator, entry),
     ]
     tariff = Tariff(settings.get(CONF_TARIFF, Tariff.G11))
     if has_two_zones(tariff):
@@ -174,6 +175,34 @@ class PriceSensor(CoordinatorEntity[PricesCoordinator], SensorEntity):
         if self._horizon > 1:
             attributes["later"] = later
         return attributes
+
+
+class PriceCapSensor(SensorEntity):
+    """The configured Price Cap value, shown whether or not the cap is in force."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "price_cap"
+    _attr_native_unit_of_measurement = "PLN/kWh"
+    _attr_should_poll = False
+
+    def __init__(
+        self, coordinator: PricesCoordinator, entry: EnergyPricesConfigEntry
+    ) -> None:
+        self._coordinator = coordinator
+        self._attr_unique_id = f"{entry.entry_id}_price_cap"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="Energy Prices",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def available(self) -> bool:
+        return self._coordinator.price_cap is not None
+
+    @property
+    def native_value(self) -> float | None:
+        return self._coordinator.price_cap
 
 
 def _tariff_zone_unique_id(entry: EnergyPricesConfigEntry) -> str:

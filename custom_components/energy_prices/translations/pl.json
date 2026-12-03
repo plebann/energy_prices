@@ -98,6 +98,7 @@
     "sensor": {
       "buy_price": { "name": "Cena zakupu" },
       "sell_price": { "name": "Cena sprzedaży" },
+      "price_cap": { "name": "Limit ceny" },
       "tariff_zone": {
         "name": "Strefa taryfy",
         "state": { "high": "Szczytowa", "low": "Pozaszczytowa" },
@@ -106,6 +107,9 @@
           "next_zone": { "name": "Następna strefa", "state": { "high": "Szczytowa", "low": "Pozaszczytowa" } }
         }
       }
+    },
+    "switch": {
+      "price_cap_enabled": { "name": "Limit ceny włączony" }
     }
   }
 }

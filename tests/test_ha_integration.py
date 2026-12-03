@@ -1377,3 +1377,98 @@ async def test_adding_a_key_after_anonymous_rejection_fetches_prices_at_once(
     await hass.async_block_till_done()
 
     assert _state(hass, entry, "buy").state != "unavailable"
+
+
+# --- Price Cap switch and sensor -----------------------------------------
+
+
+def _entity_id(hass: HomeAssistant, entry: MockConfigEntry, domain: str, key: str):
+    entity_id = er.async_get(hass).async_get_entity_id(
+        domain, DOMAIN, f"{entry.entry_id}_{key}"
+    )
+    assert entity_id is not None
+    return entity_id
+
+
+def _cap_switch(hass: HomeAssistant, entry: MockConfigEntry) -> State:
+    state = hass.states.get(_entity_id(hass, entry, "switch", "price_cap_enabled"))
+    assert state is not None
+    return state
+
+
+async def _turn(hass: HomeAssistant, entry: MockConfigEntry, service: str) -> None:
+    await hass.services.async_call(
+        "switch",
+        service,
+        {"entity_id": _entity_id(hass, entry, "switch", "price_cap_enabled")},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def test_price_cap_switch_starts_on_and_caps_the_buy_price(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(price_cap=0.01))
+
+    assert _cap_switch(hass, entry).state == "on"
+    capped = float(_state(hass, entry, "buy").state)
+    assert capped == round((0.01 + 0.1 + 0.005 + 0.3) * 1.23, 5)
+
+
+async def test_turning_the_price_cap_off_and_on_reprices_without_requests(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    entry = await _setup(hass, _entry(price_cap=0.01))
+    capped = float(_state(hass, entry, "buy").state)
+    fetches = len(fake_provider.fetch_calls)
+
+    await _turn(hass, entry, "turn_off")
+    uncapped = float(_state(hass, entry, "buy").state)
+    assert _cap_switch(hass, entry).state == "off"
+    assert uncapped > capped
+
+    await _turn(hass, entry, "turn_on")
+    assert float(_state(hass, entry, "buy").state) == capped
+    assert len(fake_provider.fetch_calls) == fetches
+
+
+async def test_price_cap_switch_is_unavailable_without_a_cap(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass)
+
+    assert _cap_switch(hass, entry).state == "unavailable"
+
+
+async def test_price_cap_sensor_shows_the_value_even_when_off(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(price_cap=0.01))
+    entity_id = _entity_id(hass, entry, "sensor", "price_cap")
+
+    assert float(hass.states.get(entity_id).state) == 0.01
+    await _turn(hass, entry, "turn_off")
+    assert float(hass.states.get(entity_id).state) == 0.01
+
+
+async def test_price_cap_sensor_is_unavailable_without_a_cap(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass)
+
+    state = hass.states.get(_entity_id(hass, entry, "sensor", "price_cap"))
+    assert state is not None
+    assert state.state == "unavailable"
+
+
+async def test_price_cap_off_survives_a_reload(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, _entry(price_cap=0.01))
+    await _turn(hass, entry, "turn_off")
+    uncapped = float(_state(hass, entry, "buy").state)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _cap_switch(hass, entry).state == "off"
+    assert float(_state(hass, entry, "buy").state) == uncapped

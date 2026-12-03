@@ -98,6 +98,7 @@
     "sensor": {
       "buy_price": { "name": "Buy price" },
       "sell_price": { "name": "Sell price" },
+      "price_cap": { "name": "Price cap" },
       "tariff_zone": {
         "name": "Tariff zone",
         "state": { "high": "High", "low": "Low" },
@@ -106,6 +107,9 @@
           "next_zone": { "name": "Next zone", "state": { "high": "High", "low": "Low" } }
         }
       }
+    },
+    "switch": {
+      "price_cap_enabled": { "name": "Price cap enabled" }
     }
   }
 }

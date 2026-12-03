@@ -808,15 +808,17 @@ def _reauth_flows(hass: HomeAssistant) -> list[dict[str, Any]]:
     ]
 
 
-async def test_rejected_typed_key_at_setup_starts_reauth(
+async def test_rejected_typed_key_at_setup_starts_reauth_and_loads_the_entry(
     hass: HomeAssistant, fake_provider
 ) -> None:
     fake_provider.seed_error = ProviderAuthError("denied")
-    entry = _entry(api_key="old-key")
+    entry = _entry(api_key="old-key", tariff="G12", **TWO_ZONE)
 
     await _setup(hass, entry)
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.LOADED
+    assert _state(hass, entry, "buy").state == "unavailable"
+    assert _zone_state(hass, entry).state == "high"
     assert len(_reauth_flows(hass)) == 1
 
 
@@ -883,12 +885,14 @@ async def test_rejected_anonymous_access_is_an_error_with_a_hint(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     fake_provider.seed_error = ProviderAuthError("denied")
-    entry = _entry()  # no key typed
+    entry = _entry(tariff="G12", **TWO_ZONE)  # no key typed
 
     await _setup(hass, entry)
 
+    assert entry.state is ConfigEntryState.LOADED
+    assert _state(hass, entry, "buy").state == "unavailable"
+    assert _zone_state(hass, entry).state == "high"
     assert _reauth_flows(hass) == []  # reauth is only for a typed key
-    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert "enter an API key in the integration options" in caplog.text
 
 

@@ -94,7 +94,9 @@ async def async_setup_entry(
         hass, entry, provider, fetcher, pricing, key_typed=CONF_API_KEY in data
     )
     await fetcher.async_load()
-    await coordinator.async_config_entry_first_refresh()
+    # Not async_config_entry_first_refresh: a failed first refresh (a rejected key)
+    # must not stop the Tariff Zone sensor, which needs no Provider.
+    await coordinator.async_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

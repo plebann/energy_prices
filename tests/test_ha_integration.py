@@ -41,6 +41,7 @@ from custom_components.energy_prices.registry import (
     unregister_provider,
 )
 from custom_components.energy_prices.sensor import PriceSensor
+from custom_components.energy_prices.settings import entry_settings
 
 from .fake_provider import FakeProvider
 from .fetcher_harness import TODAY, TOMORROW, local
@@ -604,10 +605,7 @@ async def _options(
     assert result["step_id"] == "init"
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {
-            "tariff": tariff
-            or entry.options.get("tariff", entry.data.get("tariff", "G11"))
-        },
+        {"tariff": tariff or entry_settings(entry).get("tariff", "G11")},
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "details"
@@ -1315,7 +1313,7 @@ async def test_options_switch_to_g11_drops_the_low_zone_rate(
 
 
 async def test_options_tariff_change_reprices_with_the_new_tariff(
-    hass: HomeAssistant,
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     entry = await _setup(hass, _entry(output_resolution="60"))
 
@@ -1327,9 +1325,11 @@ async def test_options_tariff_change_reprices_with_the_new_tariff(
     )
     await hass.async_block_till_done()
 
-    # 12:00 on a December day is G12's high zone, priced with the high rate
+    # 13:00 starts G12's low zone in winter: the low rate (0.1) applies, where G11
+    # would still price with its single rate (0.3)
+    await _advance_to(hass, freezer, NOON + timedelta(hours=1))
     assert float(_state(hass, entry, "buy").state) == round(
-        (0.1495 + 0.1 + 0.005 + 0.3) * 1.23, 5
+        (0.1535 + 0.1 + 0.005 + 0.1) * 1.23, 5
     )
 
 

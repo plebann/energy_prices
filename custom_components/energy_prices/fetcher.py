@@ -146,8 +146,10 @@ class PriceFetcher:
         self._failures = data.get("failures", 0)
         rejected = data.get("rejected_credential")
         if rejected is not None and rejected != self._credential:
-            # The backoff of a rejected key must not hold back a different key.
+            # The backoff of a rejected key must not hold back a different key. (A
+            # backoff stored before this was kept is attributed to nobody and holds.)
             self._backoff_until = None
+            self._failures = 0
         else:
             self._rejected_credential = rejected
 

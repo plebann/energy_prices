@@ -596,3 +596,55 @@ async def test_a_changed_key_does_not_end_a_backoff_of_another_failure() -> None
     await rig.fetcher.async_update()
 
     assert len(rig.provider.calls) == calls
+
+
+async def test_a_changed_key_does_not_end_a_retry_after_pause() -> None:
+    rig = rig_at(8)
+    rig.credential = "old-key"
+    rig.fetcher = rig.build()
+    await rig.fetcher.async_load()
+    rig.provider.error = ProviderRateLimitError(timedelta(hours=1))
+    await rig.fetcher.async_update()
+    calls = len(rig.provider.calls)
+
+    rig.credential = "new-key"
+    await rig.restart()
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls
+
+
+async def test_a_dropped_auth_backoff_also_forgets_earlier_failures() -> None:
+    rig = rig_at(8)
+    rig.credential = "old-key"
+    rig.fetcher = rig.build()
+    await rig.fetcher.async_load()
+    for _ in range(3):  # network failures grow the failure counter
+        rig.provider.error = ProviderNetworkError("down")
+        await rig.fetcher.async_update()
+        rig.clock.advance(timedelta(minutes=30))
+    rig.provider.error = ProviderAuthError("bad key")
+    with contextlib.suppress(ProviderAuthError):
+        await rig.fetcher.async_update()
+
+    rig.credential = "new-key"
+    await rig.restart()
+    rig.provider.error = ProviderNetworkError("down")
+    await rig.fetcher.async_update()
+    calls = len(rig.provider.calls)
+    rig.clock.advance(timedelta(minutes=1, seconds=1))  # the first wait is one base
+    await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls + 1
+
+
+async def test_dropping_to_anonymous_access_ends_the_backoff_of_a_key() -> None:
+    rig = await _rejected_rig(ProviderAuthError("bad key"))
+    calls = len(rig.provider.calls)
+
+    rig.credential = ""
+    await rig.restart()
+    with contextlib.suppress(ProviderAuthError):
+        await rig.fetcher.async_update()
+
+    assert len(rig.provider.calls) == calls + 1

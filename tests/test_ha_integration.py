@@ -1286,3 +1286,34 @@ async def test_zone_sensor_stops_its_timer_when_the_entry_unloads(
     await _advance_to(hass, freezer, local(TODAY, 13))
 
     assert hass.states.get(entity_id).state == "unavailable"
+
+
+async def test_reauth_with_a_good_key_fetches_prices_without_waiting_for_backoff(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = await _setup(hass, _entry(api_key="old-key"))
+    assert _state(hass, entry, "buy").state == "unavailable"
+    flow = _reauth_flows(hass)[0]
+    fake_provider.seed_error = None  # the new key is accepted
+
+    await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"api_key": "new-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert _state(hass, entry, "buy").state != "unavailable"
+
+
+async def test_adding_a_key_after_anonymous_rejection_fetches_prices_at_once(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed_error = ProviderAuthError("denied")
+    entry = await _setup(hass)
+    assert _state(hass, entry, "buy").state == "unavailable"
+    fake_provider.seed_error = None  # the key is accepted
+
+    await _options(hass, entry, {**FLOW_INPUT, "api_key": "new-key"})
+    await hass.async_block_till_done()
+
+    assert _state(hass, entry, "buy").state != "unavailable"

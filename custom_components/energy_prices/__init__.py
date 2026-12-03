@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -47,6 +48,12 @@ def _store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
     return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
 
 
+def _credential(settings: Mapping[str, Any]) -> str:
+    """Fingerprint of the API key, so a stored backoff knows which key it is for."""
+    key = settings.get(CONF_API_KEY, "")
+    return hashlib.sha256(key.encode()).hexdigest() if key else ""
+
+
 def _pricing_config(settings: Mapping[str, Any]) -> PricingConfig:
     """Build the pricing settings; a bad stored value is a readable setup error."""
     try:
@@ -89,6 +96,7 @@ async def async_setup_entry(
         data.get(CONF_HORIZON, DEFAULT_HORIZON),
         _store(hass, entry),
         dt_util.utcnow,
+        credential=_credential(data),
     )
     coordinator = PricesCoordinator(
         hass, entry, provider, fetcher, pricing, key_typed=CONF_API_KEY in data

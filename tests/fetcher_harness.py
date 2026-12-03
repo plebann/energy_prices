@@ -106,11 +106,17 @@ class Rig:
         self.storage = FakeStorage()
         self.provider = RecordingProvider(self.clock)
         self.horizon = horizon
+        self.credential = ""
         self.fetcher = self.build()
 
     def build(self) -> PriceFetcher:
         return PriceFetcher(
-            self.provider, SOURCE, self.horizon, self.storage, self.clock
+            self.provider,
+            SOURCE,
+            self.horizon,
+            self.storage,
+            self.clock,
+            credential=self.credential,
         )
 
     async def restart(self, horizon: int | None = None) -> None:

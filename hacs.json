@@ -1,4 +1,6 @@
 {
   "name": "Energy Prices",
-  "homeassistant": "2026.2.0"
+  "homeassistant": "2026.2.0",
+  "zip_release": true,
+  "filename": "energy_prices.zip"
 }

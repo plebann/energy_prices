@@ -8,6 +8,8 @@ from custom_components.energy_prices.tariff import (
     TariffZone,
     ZoneChange,
     is_public_holiday,
+    next_low_zone_end,
+    next_low_zone_start,
     next_zone_change,
     tariff_zone,
 )
@@ -257,3 +259,53 @@ def test_next_zone_change_is_strictly_after_now() -> None:
 def test_next_zone_change_rejects_naive_now() -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
         next_zone_change(Tariff.G12, datetime(2026, 1, 14, 10))
+
+
+def start_of_next_low(tariff: Tariff, *now: int) -> datetime | None:
+    return next_low_zone_start(tariff, datetime(*now, tzinfo=WARSAW))
+
+
+def end_of_next_low(tariff: Tariff, *now: int) -> datetime | None:
+    return next_low_zone_end(tariff, datetime(*now, tzinfo=WARSAW))
+
+
+@pytest.mark.parametrize(
+    ("now", "start", "end"),
+    [
+        # G12 winter weekday, high at 12:00: low 13-15 is next
+        ((2026, 1, 14, 12), (2026, 1, 14, 13), (2026, 1, 14, 15)),
+        # inside the 13-15 low zone: start is the next run (22:00), end is 15:00
+        ((2026, 1, 14, 13), (2026, 1, 14, 22), (2026, 1, 14, 15)),
+        # high at 15:00: end is the end of the 22-6 run
+        ((2026, 1, 14, 15), (2026, 1, 14, 22), (2026, 1, 15, 6)),
+    ],
+)
+def test_next_low_zone_bounds_g12(
+    now: tuple[int, ...], start: tuple[int, ...], end: tuple[int, ...]
+) -> None:
+    assert start_of_next_low(Tariff.G12, *now) == datetime(*start, tzinfo=WARSAW)
+    assert end_of_next_low(Tariff.G12, *now) == datetime(*end, tzinfo=WARSAW)
+
+
+def test_next_low_zone_treats_the_weekend_as_one_run() -> None:
+    # G12w Friday 2026-01-16 21:00: low run Fri 22:00 - Mon 06:00
+    before = (2026, 1, 16, 21)
+    assert start_of_next_low(Tariff.G12W, *before) == datetime(
+        2026, 1, 16, 22, tzinfo=WARSAW
+    )
+    assert end_of_next_low(Tariff.G12W, *before) == datetime(
+        2026, 1, 19, 6, tzinfo=WARSAW
+    )
+    # inside the weekend: the next run starts Monday 13:00 (winter midday)
+    inside = (2026, 1, 17, 10)
+    assert start_of_next_low(Tariff.G12W, *inside) == datetime(
+        2026, 1, 19, 13, tzinfo=WARSAW
+    )
+    assert end_of_next_low(Tariff.G12W, *inside) == datetime(
+        2026, 1, 19, 6, tzinfo=WARSAW
+    )
+
+
+def test_next_low_zone_bounds_are_none_for_g11() -> None:
+    assert start_of_next_low(Tariff.G11, 2026, 1, 14, 10) is None
+    assert end_of_next_low(Tariff.G11, 2026, 1, 14, 10) is None

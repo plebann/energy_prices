@@ -1168,6 +1168,18 @@ def _zone_entity_id(hass: HomeAssistant, entry: MockConfigEntry) -> str | None:
     )
 
 
+def _low_zone_entity_ids(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> list[str | None]:
+    registry = er.async_get(hass)
+    return [
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_low_zone_{bound}"
+        )
+        for bound in ("start", "end")
+    ]
+
+
 def _zone_state(hass: HomeAssistant, entry: MockConfigEntry) -> State:
     return _state(hass, entry, "tariff_zone")
 
@@ -1180,20 +1192,15 @@ async def _advance_to(
     await hass.async_block_till_done()
 
 
-async def test_zone_sensor_shows_the_current_zone_and_next_change(
-    hass: HomeAssistant,
-) -> None:
+async def test_zone_sensor_shows_the_current_zone(hass: HomeAssistant) -> None:
     entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
 
     state = _zone_state(hass, entry)
 
-    # 12:00 on a winter weekday: high until the midday low zone at 13:00
+    # 12:00 on a winter weekday
     assert state.state == "high"
-    assert state.attributes["next_zone"] == "low"
-    assert (
-        state.attributes["next_change"]
-        == local(TODAY, 13).astimezone(LOCAL_TIMEZONE).isoformat()
-    )
+    assert "next_zone" not in state.attributes
+    assert "next_change" not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -1221,10 +1228,11 @@ async def test_zone_sensor_shows_the_zone_of_two_zone_tariffs(
     assert _zone_state(hass, entry).state == expected
 
 
-async def test_zone_sensor_is_not_created_for_g11(hass: HomeAssistant) -> None:
+async def test_zone_sensors_are_not_created_for_g11(hass: HomeAssistant) -> None:
     entry = await _setup(hass)
 
     assert _zone_entity_id(hass, entry) is None
+    assert _low_zone_entity_ids(hass, entry) == [None, None]
 
 
 async def test_zone_sensor_changes_state_on_the_zone_boundary_without_requests(
@@ -1239,13 +1247,7 @@ async def test_zone_sensor_changes_state_on_the_zone_boundary_without_requests(
     monkeypatch.setattr(HAFakeProvider, "fetch_calls", [])
 
     await _advance_to(hass, freezer, local(TODAY, 22))
-    state = _zone_state(hass, entry)
-    assert state.state == "low"
-    assert state.attributes["next_zone"] == "high"
-    assert (
-        state.attributes["next_change"]
-        == local(TOMORROW, 6).astimezone(LOCAL_TIMEZONE).isoformat()
-    )
+    assert _zone_state(hass, entry).state == "low"
     assert HAFakeProvider.fetch_calls == []
 
 
@@ -1281,21 +1283,71 @@ async def test_zone_sensor_is_available_without_stored_prices(
     assert _zone_state(hass, entry).state == "high"
 
 
-async def test_zone_sensor_next_change_skips_the_weekend(
+def _low_zone(hass: HomeAssistant, entry: MockConfigEntry, bound: str) -> datetime:
+    value = _state(hass, entry, f"low_zone_{bound}").state
+    return datetime.fromisoformat(value).astimezone(LOCAL_TIMEZONE)
+
+
+def _at(day: date, hour: int) -> datetime:
+    return local(day, hour).astimezone(LOCAL_TIMEZONE)
+
+
+async def test_low_zone_sensors_show_the_next_start_and_end(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+
+    # 12:00 winter weekday: high now, low 13-15 comes next
+    assert _low_zone(hass, entry, "start") == _at(TODAY, 13)
+    assert _low_zone(hass, entry, "end") == _at(TODAY, 15)
+
+
+async def test_low_zone_start_moves_on_when_the_low_zone_begins(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+
+    await _advance_to(hass, freezer, local(TODAY, 13))
+
+    # in the 13-15 low zone: start jumps to the next run (22:00), end stays 15:00
+    assert _low_zone(hass, entry, "start") == _at(TODAY, 22)
+    assert _low_zone(hass, entry, "end") == _at(TODAY, 15)
+
+
+async def test_low_zone_end_moves_on_when_the_low_zone_ends(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+    await _advance_to(hass, freezer, local(TODAY, 13))
+
+    await _advance_to(hass, freezer, local(TODAY, 15))
+
+    # back in high: end jumps to the end of the 22-6 run, start stays 22:00
+    assert _low_zone(hass, entry, "start") == _at(TODAY, 22)
+    assert _low_zone(hass, entry, "end") == _at(TOMORROW, 6)
+
+
+async def test_low_zone_end_skips_to_the_end_of_the_weekend(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     entry = await _setup(hass, _entry(tariff="G12w", **TWO_ZONE))
 
-    # Friday 2026-12-04 22:00 starts the low zone that lasts until Monday 06:00
+    # Friday 2026-12-04 22:00 starts the low run that lasts until Monday 06:00
     await _advance_to(hass, freezer, local(date(2026, 12, 4), 22))
 
-    state = _zone_state(hass, entry)
-    assert state.state == "low"
-    assert state.attributes["next_zone"] == "high"
-    assert (
-        state.attributes["next_change"]
-        == local(date(2026, 12, 7), 6).astimezone(LOCAL_TIMEZONE).isoformat()
-    )
+    assert _low_zone(hass, entry, "end") == _at(date(2026, 12, 7), 6)
+    assert _low_zone(hass, entry, "start") == _at(date(2026, 12, 7), 13)
+
+
+async def test_low_zone_sensors_are_available_when_the_provider_fails(
+    hass: HomeAssistant, fake_provider
+) -> None:
+    fake_provider.seed = []
+    fake_provider.seed_error = ProviderNetworkError("down")
+
+    entry = await _setup(hass, _entry(tariff="G12", **TWO_ZONE))
+
+    assert _low_zone(hass, entry, "start") == _at(TODAY, 13)
 
 
 async def test_zone_sensor_appears_and_disappears_with_the_tariff(
@@ -1307,10 +1359,12 @@ async def test_zone_sensor_appears_and_disappears_with_the_tariff(
     await _options(hass, entry, {**FLOW_INPUT, **TWO_ZONE}, tariff="G12")
     await hass.async_block_till_done()
     assert _zone_state(hass, entry).state == "high"
+    assert None not in _low_zone_entity_ids(hass, entry)
 
     await _options(hass, entry, FLOW_INPUT, tariff="G11")
     await hass.async_block_till_done()
     assert _zone_entity_id(hass, entry) is None
+    assert _low_zone_entity_ids(hass, entry) == [None, None]
 
 
 async def test_options_start_with_the_current_tariff(hass: HomeAssistant) -> None:

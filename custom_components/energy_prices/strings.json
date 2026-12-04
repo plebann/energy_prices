@@ -101,12 +101,10 @@
       "price_cap": { "name": "Price cap" },
       "tariff_zone": {
         "name": "Tariff zone",
-        "state": { "high": "High", "low": "Low" },
-        "state_attributes": {
-          "next_change": { "name": "Next change" },
-          "next_zone": { "name": "Next zone", "state": { "high": "High", "low": "Low" } }
-        }
-      }
+        "state": { "high": "High", "low": "Low" }
+      },
+      "low_zone_start": { "name": "Low zone start" },
+      "low_zone_end": { "name": "Low zone end" }
     },
     "switch": {
       "price_cap_enabled": { "name": "Price cap enabled" }

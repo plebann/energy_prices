@@ -7,7 +7,7 @@ Integracja [Home Assistant](https://www.home-assistant.io/) (instalowana przez [
 ## Funkcje
 
 - Dwa sensory: **cena zakupu** i **cena sprzedaży** (PLN/kWh).
-- Dla taryf dwustrefowych (G12, G12w, G12e) trzeci sensor, **strefa taryfy** (`high` lub `low`), z atrybutami `next_change` i `next_zone`. Liczy się z samej taryfy i czasu, więc działa także przy awarii providera.
+- Dla taryf dwustrefowych (G12, G12w, G12e) trzy dodatkowe sensory, liczone z samej taryfy i czasu, więc działają także przy awarii providera: **strefa taryfy** (`high` lub `low`) oraz **początek** i **koniec strefy pozaszczytowej** (data i godzina, zawsze w przyszłości). Początek odświeża się przy przejściu na strefę `low` (wskazuje wtedy kolejny początek), koniec przy powrocie na `high` (wskazuje koniec następnej strefy `low`). Ciągły przebieg `low` (np. piątek 22:00 do poniedziałku 6:00 w G12w) liczy się jako jedna strefa.
 - Atrybuty sensorów z cenami do planowania automatyzacji, jako listy `{time, price}` (format czytany przez EnergyOptimizer; do niego wybierz rozdzielczość godzinową): `prices_today`, `prices_tomorrow`, a przy dłuższym horyzoncie wybranym w konfiguracji także `prices_d2` (horyzont 2 i 3) i `prices_d3` (horyzont 3). `prices` zawiera wszystkie te dni razem. Atrybut `is_forecast` mówi, czy cena bieżącego przedziału to **prognoza modelu**, czy cena opublikowana.
 - Źródło ceny wybierane w konfiguracji: **RCE** (Rynkowa Cena Energii) albo **TGE Fixing 1** (Rynek Dnia Następnego).
 - **Horyzont planowania:** D+1 (domyślnie) do D+3. Dni, dla których ceny nie są jeszcze opublikowane, są uzupełniane prognozą modelu.

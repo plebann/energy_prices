@@ -111,6 +111,37 @@ def next_zone_change(tariff: Tariff, now: datetime) -> ZoneChange | None:
     raise RuntimeError(f"{tariff} has no zone change within {_MAX_SEARCH}")
 
 
+def next_low_zone_start(tariff: Tariff, now: datetime) -> datetime | None:
+    """When the next run of the low Tariff Zone begins, strictly after `now`.
+
+    A run is contiguous (Friday night through the weekend is one run). While the
+    low zone is on, this is the start of the run after the current one. None for
+    a Tariff with a single zone.
+    """
+    change = next_zone_change(tariff, now)
+    if change is None:
+        return None
+    if change.zone is TariffZone.LOW:
+        return change.at
+    after = next_zone_change(tariff, change.at)
+    return None if after is None else after.at
+
+
+def next_low_zone_end(tariff: Tariff, now: datetime) -> datetime | None:
+    """When the next run of the low Tariff Zone ends, strictly after `now`.
+
+    While the low zone is on, this is the end of the current run; otherwise the
+    end of the coming one. None for a Tariff with a single zone.
+    """
+    change = next_zone_change(tariff, now)
+    if change is None:
+        return None
+    if change.zone is TariffZone.HIGH:
+        return change.at
+    after = next_zone_change(tariff, change.at)
+    return None if after is None else after.at
+
+
 def is_public_holiday(day: date) -> bool:
     """Polish statutory day off from work (Sundays aside)."""
     easter = _easter(day.year)

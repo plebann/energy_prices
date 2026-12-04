@@ -26,7 +26,15 @@ from .price_series import IntervalKind
 from .pricing import PricedInterval, PricedSeries
 from .provider import LOCAL_TIMEZONE
 from .settings import entry_settings
-from .tariff import Tariff, TariffZone, has_two_zones, next_zone_change, tariff_zone
+from .tariff import (
+    Tariff,
+    TariffZone,
+    has_two_zones,
+    next_low_zone_end,
+    next_low_zone_start,
+    next_zone_change,
+    tariff_zone,
+)
 
 
 class PriceKind(StrEnum):
@@ -34,6 +42,13 @@ class PriceKind(StrEnum):
 
     BUY = "buy"
     SELL = "sell"
+
+
+class LowZoneBound(StrEnum):
+    """Which edge of the low Tariff Zone a sensor shows."""
+
+    START = "start"
+    END = "end"
 
 
 PRICE_DECIMALS = 5
@@ -47,7 +62,7 @@ async def async_setup_entry(  # NOSONAR(S7503)
     entry: EnergyPricesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the price sensors, the Price Cap sensor and the Tariff Zone sensor if any."""
+    """Add the price sensors, the Price Cap sensor and the zone sensors if any."""
     coordinator = entry.runtime_data
     settings = entry_settings(entry)
     horizon = settings.get(CONF_HORIZON, DEFAULT_HORIZON)
@@ -58,22 +73,29 @@ async def async_setup_entry(  # NOSONAR(S7503)
     ]
     tariff = Tariff(settings.get(CONF_TARIFF, Tariff.G11))
     if has_two_zones(tariff):
-        entities.append(TariffZoneSensor(entry, tariff))
+        entities += [
+            TariffZoneSensor(entry, tariff),
+            LowZoneSensor(entry, tariff, LowZoneBound.START, next_low_zone_start),
+            LowZoneSensor(entry, tariff, LowZoneBound.END, next_low_zone_end),
+        ]
     else:
-        _remove_tariff_zone_entity(hass, entry)
+        _remove_tariff_entities(hass, entry)
     async_add_entities(entities)
 
 
-def _remove_tariff_zone_entity(
+def _remove_tariff_entities(
     hass: HomeAssistant, entry: EnergyPricesConfigEntry
 ) -> None:
-    """Drop the Tariff Zone entity left over from an earlier two-zone Tariff."""
+    """Drop the zone entities left over from an earlier two-zone Tariff."""
     registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        "sensor", DOMAIN, _tariff_zone_unique_id(entry)
-    )
-    if entity_id is not None:
-        registry.async_remove(entity_id)
+    unique_ids = [
+        _tariff_zone_unique_id(entry),
+        *(f"{entry.entry_id}_low_zone_{kind}" for kind in LowZoneBound),
+    ]
+    for unique_id in unique_ids:
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        if entity_id is not None:
+            registry.async_remove(entity_id)
 
 
 def _round(price: float) -> float:
@@ -198,23 +220,26 @@ def _tariff_zone_unique_id(entry: EnergyPricesConfigEntry) -> str:
     return f"{entry.entry_id}_tariff_zone"
 
 
-class TariffZoneSensor(SensorEntity):
-    """The Tariff Zone of the current moment, from the Tariff and local time alone."""
+class _TariffTimedSensor(SensorEntity):
+    """A sensor of the Tariff and local time alone, rewritten when it goes stale."""
 
     _attr_has_entity_name = True
-    _attr_translation_key = "tariff_zone"
-    _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = [zone.value for zone in TariffZone]
     _attr_should_poll = False
 
-    def __init__(self, entry: EnergyPricesConfigEntry, tariff: Tariff) -> None:
+    def __init__(
+        self, entry: EnergyPricesConfigEntry, tariff: Tariff, unique_id: str
+    ) -> None:
         self._tariff = tariff
         self._unsub_timer: CALLBACK_TYPE | None = None
-        self._attr_unique_id = _tariff_zone_unique_id(entry)
+        self._attr_unique_id = unique_id
         self._attr_device_info = device_info(entry)
 
+    def _next_refresh(self, now: datetime) -> datetime | None:
+        """The moment after `now` when the state changes, if any."""
+        raise NotImplementedError
+
     async def async_added_to_hass(self) -> None:
-        """Write the state at each zone boundary, without asking the Provider."""
+        """Write the state when it changes, without asking the Provider."""
         await super().async_added_to_hass()
         self.async_on_remove(self._cancel_timer)
         self._schedule_next_change()
@@ -226,11 +251,11 @@ class TariffZoneSensor(SensorEntity):
             self._unsub_timer = None
 
     def _schedule_next_change(self) -> None:
-        change = next_zone_change(self._tariff, dt_util.utcnow())
-        if change is None:
+        at = self._next_refresh(dt_util.utcnow())
+        if at is None:
             return
         self._unsub_timer = async_track_point_in_utc_time(
-            self.hass, self._at_boundary, change.at
+            self.hass, self._at_boundary, at
         )
 
     @callback
@@ -239,16 +264,50 @@ class TariffZoneSensor(SensorEntity):
         self.async_write_ha_state()
         self._schedule_next_change()
 
+
+class TariffZoneSensor(_TariffTimedSensor):
+    """The Tariff Zone of the current moment, from the Tariff and local time alone."""
+
+    _attr_translation_key = "tariff_zone"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [zone.value for zone in TariffZone]
+
+    def __init__(self, entry: EnergyPricesConfigEntry, tariff: Tariff) -> None:
+        super().__init__(entry, tariff, _tariff_zone_unique_id(entry))
+
+    def _next_refresh(self, now: datetime) -> datetime | None:
+        change = next_zone_change(self._tariff, now)
+        return None if change is None else change.at
+
     @property
     def native_value(self) -> str:
         return tariff_zone(self._tariff, dt_util.utcnow()).value
 
+
+class LowZoneSensor(_TariffTimedSensor):
+    """When the next run of the low Tariff Zone begins or ends (always ahead).
+
+    The value is the moment the state next changes, so each sensor refreshes
+    itself exactly when its value passes: the start when the low zone begins,
+    the end when it ends.
+    """
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(
+        self,
+        entry: EnergyPricesConfigEntry,
+        tariff: Tariff,
+        kind: LowZoneBound,
+        next_moment: Callable[[Tariff, datetime], datetime | None],
+    ) -> None:
+        super().__init__(entry, tariff, f"{entry.entry_id}_low_zone_{kind}")
+        self._next_moment = next_moment
+        self._attr_translation_key = f"low_zone_{kind}"
+
+    def _next_refresh(self, now: datetime) -> datetime | None:
+        return self._next_moment(self._tariff, now)
+
     @property
-    def extra_state_attributes(self) -> dict[str, str | None]:
-        change = next_zone_change(self._tariff, dt_util.utcnow())
-        if change is None:
-            return {"next_change": None, "next_zone": None}
-        return {
-            "next_change": change.at.astimezone(LOCAL_TIMEZONE).isoformat(),
-            "next_zone": change.zone.value,
-        }
+    def native_value(self) -> datetime | None:
+        return self._next_moment(self._tariff, dt_util.utcnow())

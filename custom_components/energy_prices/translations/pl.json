@@ -101,12 +101,10 @@
       "price_cap": { "name": "Limit ceny" },
       "tariff_zone": {
         "name": "Strefa taryfy",
-        "state": { "high": "Szczytowa", "low": "Pozaszczytowa" },
-        "state_attributes": {
-          "next_change": { "name": "Następna zmiana" },
-          "next_zone": { "name": "Następna strefa", "state": { "high": "Szczytowa", "low": "Pozaszczytowa" } }
-        }
-      }
+        "state": { "high": "Szczytowa", "low": "Pozaszczytowa" }
+      },
+      "low_zone_start": { "name": "Początek strefy pozaszczytowej" },
+      "low_zone_end": { "name": "Koniec strefy pozaszczytowej" }
     },
     "switch": {
       "price_cap_enabled": { "name": "Limit ceny włączony" }
